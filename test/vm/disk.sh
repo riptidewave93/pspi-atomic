@@ -3,6 +3,7 @@ set -euo pipefail
 mkdir /rootfs
 tar -C /rootfs --numeric-owner -xpf -
 rm -rf /rootfs/sysroot/ostree /rootfs/.dockerenv
+(cd /rootfs && find . -type l -links +1 -print0 | tar --null -T - --hard-dereference -cf /tmp/links.tar && tar -xpf /tmp/links.tar --unlink-first)
 cp /rootfs/usr/lib/modules/*/vmlinuz /out/vmlinuz
 cp /rootfs/usr/lib/modules/*/initramfs.img /out/initramfs.img
 rm -f /out/disk.raw

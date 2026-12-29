@@ -69,7 +69,7 @@ expect "/dev/vda4 exfat"
 step 'echo "root $(lsblk -bno SIZE /dev/vda3) fs $(findmnt -bno SIZE /sysroot)"'
 expect "root 10737418240 fs 10"
 
-keys down ret
+keys left left left down ret
 sleep 10
 shot network
 keys ret ret ret right ret right ret right ret right ret right ret right ret right ret
