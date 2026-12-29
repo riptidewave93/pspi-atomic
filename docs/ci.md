@@ -22,6 +22,8 @@ GitHub Actions runs the same make targets as a local build. The workflows are in
 
 The image and disk jobs run on `ubuntu-24.04-arm`, so the arm64 image builds natively without QEMU. `main.yml` pushes the image as `ghcr.io/riptidewave93/pspi-atomic` with two tags: `main` and `main-<date>-<commit>`, such as `main-20261213-1a2b3c4`. The date and commit come from the OS version. See [Update channels](updates.md) for what each tag is for. It sets the `org.opencontainers.image.source` label through `IMAGE_FLAGS`, so GHCR links the package to the repository.
 
+The image jobs add 16 GB of swap first. Docker needs about 16 GB of memory to save the finished image, and the runner kills the build without it. Runners have 16 GB for public repositories and 8 GB for private ones.
+
 A new GHCR package starts private, and it does not take on the repository's visibility. Make it public once in the package settings so anyone can pull it.
 
 ## Disk image
