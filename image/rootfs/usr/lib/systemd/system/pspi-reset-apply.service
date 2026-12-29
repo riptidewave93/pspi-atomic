@@ -1,0 +1,13 @@
+[Unit]
+Description=Erase the settings
+ConditionPathExists=/var/lib/pspi-reset
+DefaultDependencies=no
+After=local-fs.target var-mnt-data.mount
+Before=systemd-tmpfiles-setup.service sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pspi/reset
+
+[Install]
+WantedBy=sysinit.target

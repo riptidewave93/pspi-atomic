@@ -1,0 +1,11 @@
+[Unit]
+Description=Write a crash report for %i
+ConditionUser=pspi
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pspi/crash-report --user-unit %i
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+TimeoutStartSec=2min

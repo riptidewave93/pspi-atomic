@@ -1,0 +1,15 @@
+[Unit]
+Description=Create the PSPi data partition
+DefaultDependencies=no
+After=systemd-udev-trigger.service
+RequiresMountsFor=/sysroot /tmp
+Before=systemd-fsck@dev-disk-by\x2dlabel-PSPI.service var-mnt-data.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+MountFlags=slave
+ExecStart=/usr/libexec/pspi/data-setup
+
+[Install]
+WantedBy=local-fs.target

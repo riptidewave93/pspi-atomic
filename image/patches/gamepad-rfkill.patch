@@ -1,0 +1,78 @@
+--- a/rpi/gamepad/gamepad.c
++++ b/rpi/gamepad/gamepad.c
+@@ -15,6 +15,7 @@
+ #include <linux/if.h> // IF_OPER_* operstate constants
+ #include <linux/if_link.h> // IFLA_OPERSTATE
+ #include <linux/rtnetlink.h>
++#include <linux/rfkill.h>
+ #include <sys/socket.h>
+ #include <errno.h>
+ 
+@@ -866,10 +867,11 @@
+     // cannot tell the states apart, and the network manager re-asserts
+     // IFF_UP right after an admin down.
+     // LED: 0 = default/off, 1 = connected (up), 2 = dormant (associating).
+-    // The left switch toggles IFF_UP on wlan0.
++    // The left switch soft blocks every WLAN radio through rfkill, which
++    // NetworkManager honours. Radios that register later inherit the block.
+ 
+     #define WIFI_INTERFACE "wlan0"
+-    #define WIFI_MIN_CHANGE_INTERVAL_SEC 30
++    #define WIFI_MIN_CHANGE_INTERVAL_SEC 2
+     #define WIFI_NL_BUF 16384
+ 
+     static int      wifi_netlink_fd  = -1;
+@@ -905,35 +907,14 @@
+         return 0;
+     }
+ 
+-    // Current admin state of wlan0; false if it has no interface.
+-    static bool wifi_get_ifup(void) {
+-        int sock = socket(AF_INET, SOCK_DGRAM, 0);
+-        if (sock < 0) return false;
+-
+-        struct ifreq ifr = {0};
+-        strncpy(ifr.ifr_name, WIFI_INTERFACE, IFNAMSIZ - 1);
+-        bool up = (ioctl(sock, SIOCGIFFLAGS, &ifr) == 0) &&
+-                  (ifr.ifr_flags & IFF_UP);
+-        close(sock);
+-        return up;
+-    }
+-
+-    // Bring wlan0 up or down. Silently ignores a missing interface.
+     static void wifi_set_radio(bool up) {
+-        int sock = socket(AF_INET, SOCK_DGRAM, 0);
+-        if (sock < 0) { perror("wifi: socket"); return; }
++        int fd = open("/dev/rfkill", O_WRONLY | O_CLOEXEC);
++        if (fd < 0) { perror("wifi: /dev/rfkill"); return; }
+ 
+-        struct ifreq ifr = {0};
+-        strncpy(ifr.ifr_name, WIFI_INTERFACE, IFNAMSIZ - 1);
+-        if (ioctl(sock, SIOCGIFFLAGS, &ifr) == 0) {
+-            if (up) ifr.ifr_flags |=  IFF_UP;
+-            else    ifr.ifr_flags &= ~IFF_UP;
+-            if (ioctl(sock, SIOCSIFFLAGS, &ifr) < 0)
+-                perror("wifi: SIOCSIFFLAGS");
+-        } else if (errno != ENODEV) {
+-            perror("wifi: SIOCGIFFLAGS");
+-        }
+-        close(sock);
++        struct rfkill_event ev = { .type = RFKILL_TYPE_WLAN, .op = RFKILL_OP_CHANGE_ALL, .soft = !up };
++        if (write(fd, &ev, sizeof(ev)) < 0)
++            perror("wifi: rfkill write");
++        close(fd);
+     }
+ 
+     static const char *wifi_msg_ifname(const struct ifinfomsg *ifi, int len) {
+@@ -1031,11 +1012,6 @@
+             return;
+         }
+ 
+-        // Adopt the current radio state rather than forcing one. Otherwise a
+-        // boot with wifi disabled in software would be driven up by the first
+-        // tick, leaving the interface up but never associating.
+-        wifi_radio_prev = wifi_get_ifup();
+-
+         wifi_ifindex = if_nametoindex(WIFI_INTERFACE);
+         if (wifi_ifindex == 0) {
+             wifi_send_led(0);   // no interface (yet); adopt it if it appears

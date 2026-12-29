@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+
+for dir in /var/home/pspi /etc/NetworkManager/system-connections /var/lib/NetworkManager /var/lib/bluetooth /var/lib/pspi-gamepad; do
+    if [ -d "$dir" ]; then
+        find "$dir" -xdev -mindepth 1 -delete
+    fi
+done
+rm -f /etc/localtime /etc/sysconfig/regdomain /var/mnt/data/saves/ppsspp/PSP/SYSTEM/{ppsspp,controls}.ini
+sync
+rm /var/lib/pspi-reset

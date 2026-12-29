@@ -1,0 +1,14 @@
+arm_64bit=1
+os_prefix=pspi/
+kernel=rpi-u-boot.bin
+disable_splash=1
+boot_delay=0
+enable_uart=1
+disable_fw_kms_setup=1
+camera_auto_detect=0
+display_auto_detect=0
+dtoverlay=pspi-wifi
+dtoverlay=pspi-uboot-i2c
+
+include lcd.txt
+include pspi.txt

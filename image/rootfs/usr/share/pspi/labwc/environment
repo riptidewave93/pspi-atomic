@@ -1,0 +1,6 @@
+XCURSOR_THEME=Adwaita
+WLR_SCENE_DISABLE_DIRECT_SCANOUT=1
+LABWC_SPLASH=/usr/share/plymouth/themes/pspi/splash.png
+LABWC_SPLASH_WAVE=/usr/share/plymouth/themes/pspi/wave.png
+LABWC_SPLASH_READY=/run/pspi/labwc-ready
+LABWC_SPLASH_FRAME=/run/pspi/wave

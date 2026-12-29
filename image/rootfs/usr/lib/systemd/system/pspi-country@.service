@@ -1,0 +1,6 @@
+[Unit]
+Description=Set the Wi-Fi country: %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pspi/country %i

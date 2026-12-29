@@ -1,0 +1,7 @@
+ARG FEDORA=45
+FROM --platform=$BUILDPLATFORM registry.fedoraproject.org/fedora:${FEDORA}
+RUN dnf -y install --setopt=install_weak_deps=False \
+        gcc gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu make bc bison flex \
+        openssl openssl-devel elfutils-libelf-devel perl python3 git-core \
+        rpm-build cpp kmod diffutils findutils \
+    && dnf clean all

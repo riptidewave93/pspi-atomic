@@ -1,0 +1,12 @@
+#!/bin/bash
+if [ "$(systemctl is-system-running)" != stopping ]; then
+    exit 0
+fi
+mode=poweroff
+if systemctl list-jobs --no-legend | grep -q ' reboot\.target '; then
+    mode=reboot
+fi
+printf '\e]P%x000000' {1..15} > /dev/tty1
+if [ "$(cat /sys/class/graphics/fb0/bits_per_pixel)" = 16 ]; then
+    zcat "/usr/share/pspi/$mode.fb.gz" > /dev/fb0
+fi

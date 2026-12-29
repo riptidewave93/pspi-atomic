@@ -1,0 +1,4 @@
+evdev:atkbd:*
+ KEYBOARD_KEY_44=mute
+ KEYBOARD_KEY_57=volumedown
+ KEYBOARD_KEY_58=volumeup

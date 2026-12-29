@@ -1,0 +1,10 @@
+polkit.addRule(function(action, subject) {
+    var allowed = [
+        "org.freedesktop.timedate1.set-time",
+        "org.freedesktop.timedate1.set-timezone",
+        "org.freedesktop.timedate1.set-ntp",
+    ];
+    if (subject.user == "pspi" && allowed.indexOf(action.id) >= 0) {
+        return polkit.Result.YES;
+    }
+});

@@ -1,0 +1,14 @@
+[Unit]
+Description=PSPi data partition
+Requires=systemd-fsck@dev-disk-by\x2dlabel-PSPI.service
+After=systemd-fsck@dev-disk-by\x2dlabel-PSPI.service pspi-data-setup.service
+OnFailure=crash-report@%n.service
+
+[Mount]
+What=/dev/disk/by-label/PSPI
+Where=/var/mnt/data
+Type=exfat
+Options=noatime,uid=1000,gid=1000,fmask=0022,dmask=0022,errors=remount-ro
+
+[Install]
+WantedBy=local-fs.target

@@ -1,0 +1,9 @@
+Lantern Cafe:WPA2:82:2437 MHz
+Lantern Cafe:WPA2:41:5640 MHz
+Guest\: Lobby::64:2412 MHz
+Office:WPA2 802.1X:61:5180 MHz
+Café Ünïcode ☕:WPA3:55:2462 MHz
+:WPA2:70:2437 MHz
+Harbor Mesh:OWE:47:5745 MHz
+back\\slash \\ net:WPA1 WPA2:30:2412 MHz
+FreeWifi::12:2412 MHz

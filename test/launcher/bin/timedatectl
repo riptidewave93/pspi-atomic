@@ -1,0 +1,43 @@
+#!/bin/bash
+# Fake timedatectl for the launcher tests: the output format of systemd 262, state in $TIMEDATE_STATE.
+# set-timezone also writes /etc/localtime, as timedated does. TIMEDATE_FAIL=1 makes the set verbs fail as polkit would.
+dir=$TIMEDATE_STATE
+echo "timedatectl $*" >> "$dir/log"
+if [ "$1" != --no-ask-password ]; then
+    echo "UNHANDLED timedatectl $*" >> "$dir/log"
+    exit 1
+fi
+shift
+ntp=$(cat "$dir/ntp")
+if [ "$*" = show ]; then
+    printf 'Timezone=%s\nLocalRTC=no\nCanNTP=yes\nNTP=%s\nNTPSynchronized=%s\n' "$(cat "$dir/zone")" "$ntp" "$(cat "$dir/synced" 2> /dev/null || echo no)"
+    printf 'TimeUSec=Wed 2026-12-23 12:00:00 UTC\nRTCTimeUSec=Wed 2026-12-23 12:00:00 UTC\n'
+    exit 0
+fi
+sleep 0.2
+if [ "$TIMEDATE_FAIL" = 1 ]; then
+    echo "Failed to $1: Access denied" >&2
+    exit 1
+fi
+if [ "$1" = set-ntp ] && [ "$2" = true ]; then
+    echo yes > "$dir/ntp"
+    exit 0
+fi
+if [ "$1" = set-ntp ] && [ "$2" = false ]; then
+    echo no > "$dir/ntp"
+    exit 0
+fi
+if [ "$1" = set-timezone ] && [ -f "/usr/share/zoneinfo/$2" ]; then
+    echo "$2" > "$dir/zone"
+    cat "/usr/share/zoneinfo/$2" > /etc/localtime
+    exit 0
+fi
+if [ "$1" = set-time ] && [ "$ntp" = yes ]; then
+    echo "Failed to set time: Automatic time synchronization is enabled" >&2
+    exit 1
+fi
+if [ "$1" = set-time ] && date -d "$2" > /dev/null; then
+    exit 0
+fi
+echo "UNHANDLED timedatectl $*" >> "$dir/log"
+exit 1

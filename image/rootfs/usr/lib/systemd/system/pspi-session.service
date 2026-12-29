@@ -1,0 +1,31 @@
+[Unit]
+Description=PSPi session
+After=systemd-user-sessions.service plymouth-quit.service
+Conflicts=plymouth-quit.service
+Conflicts=getty@tty1.service kmsconvt@tty1.service
+After=getty@tty1.service kmsconvt@tty1.service
+Before=plymouth-poweroff.service plymouth-reboot.service plymouth-halt.service plymouth-kexec.service
+StartLimitIntervalSec=0
+
+[Service]
+User=pspi
+PAMName=login
+TTYPath=/dev/tty1
+TTYVHangup=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=wayland
+ExecStart=/usr/bin/labwc -C /usr/share/pspi/labwc -S "/usr/bin/pspi-launcher --fullscreen"
+ExecStop=-+/usr/libexec/pspi/cover-console
+Restart=always
+RestartSec=1
+RestartSteps=5
+RestartMaxDelaySec=10
+ExecStopPost=-+/usr/bin/plymouth quit --retain-splash
+ExecStopPost=+/bin/sh -c 'if [ "$$SERVICE_RESULT" = success ] && [ -z "$$(systemctl show -P Job %n)" ]; then echo "The session ended by itself"; exit 1; fi'
+
+[Install]
+WantedBy=graphical.target

@@ -1,0 +1,9 @@
+--- a/src/platform/sdl/gl-common.c
++++ b/src/platform/sdl/gl-common.c
+@@ -26,4 +26,6 @@
+ 
+ bool mSDLGLCommonInit(struct mSDLRenderer* renderer) {
++	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
++	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+ #ifndef COLOR_16_BIT
+ 	SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);

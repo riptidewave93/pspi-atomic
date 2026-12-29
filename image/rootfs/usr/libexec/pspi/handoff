@@ -1,0 +1,6 @@
+#!/bin/bash
+started=$(cut -d' ' -f22 "/proc/$(cat /run/plymouth/pid)/stat")
+plymouth deactivate
+read -r now _ < /proc/uptime
+echo $(((${now/./} - ${started:-0}) / 2 % 150)) > /run/pspi/wave.new
+mv /run/pspi/wave.new /run/pspi/wave

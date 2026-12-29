@@ -1,0 +1,96 @@
+--- a/rpi/gamepad/gamepad.c
++++ b/rpi/gamepad/gamepad.c
+@@ -18,11 +18,13 @@
+ #include <linux/rfkill.h>
+ #include <sys/socket.h>
+ #include <errno.h>
++#include <signal.h>
+ 
+ #define DEFAULT_POLLING_DELAY_MS 16000
+ #define FAST_POLLING_DELAY_MS 8000
+ #define DEFAULT_DIMMING_TIMEOUT_SEC 120
+ #define I2C_DEVICE_ADDRESS 0x10
++#define BRIGHTNESS_FILE "/var/lib/pspi-gamepad/brightness"
+ 
+ // Append one input_event to an array and advance the count.
+ #define EMIT(ev, cnt, t, c, v) \
+@@ -38,6 +40,7 @@
+     bool enable_crc = true;
+     bool verbose = false;
+     bool is_dim = false;
++    volatile sig_atomic_t stop_requested = 0;
+     bool is_idle = false;
+     uint32_t previous_status;
+     time_t time_at_last_change;
+@@ -820,13 +823,21 @@
+                     brightness = current_controller_data.status_flags.bits.brightness + 1;
+                     write_i2c_command(i2c_fd, CMD_BRIGHTNESS, 1);
+                     is_dim = true;
++                    FILE *f = fopen(BRIGHTNESS_FILE, "w");
++                    if (f) {
++                        fprintf(f, "%u\n", brightness);
++                        fclose(f);
++                    }
+                 }
+             } else {
+                 is_idle = false;
+ 
+-                if (is_dim && current_controller_data.status_flags.bits.brightness == 0) {
+-                    write_i2c_command(i2c_fd, CMD_BRIGHTNESS, brightness);
++                if (is_dim) {
++                    if (current_controller_data.status_flags.bits.brightness == 0) {
++                        write_i2c_command(i2c_fd, CMD_BRIGHTNESS, brightness);
++                    }
+                     is_dim = false;
++                    unlink(BRIGHTNESS_FILE);
+                 }
+ 
+                 previous_status = status;
+@@ -1022,6 +1033,10 @@
+ 
+     // ---- Main ----
+ 
++        void request_stop(int sig) {
++            stop_requested = 1;
++        }
++
+         int main(int argc, char *argv[]) {
+             // stdout is block-buffered when not a tty; a daemon that never
+             // exits would sit on its startup prints forever.
+@@ -1038,6 +1053,16 @@
+             } else {
+                 printf("Controller firmware: v0 (pre-release firmware detected)\n");
+             }
++            FILE *f = fopen(BRIGHTNESS_FILE, "r");
++            if (f) {
++                if (fscanf(f, "%hhu", &brightness) == 1 && brightness >= 1 && brightness <= 8) {
++                    write_i2c_command(controller_board_fd, CMD_BRIGHTNESS, brightness);
++                }
++                fclose(f);
++                unlink(BRIGHTNESS_FILE);
++            }
++            signal(SIGTERM, request_stop);
++            signal(SIGINT, request_stop);
+             init_shared_memory();
+             wifi_init();
+             if (autocenter) {
+@@ -1057,7 +1082,7 @@
+                     break;
+             }
+ 
+-            while (1) {
++            while (!stop_requested) {
+                 if (!read_i2c_data()) {
+                     continue;
+                 }
+@@ -1095,6 +1120,10 @@
+                 }
+             }
+ 
++            if (is_dim) {
++                write_i2c_command(controller_board_fd, CMD_BRIGHTNESS, brightness);
++                unlink(BRIGHTNESS_FILE);
++            }
+             cleanup_resources();
+             return 0;
+         }

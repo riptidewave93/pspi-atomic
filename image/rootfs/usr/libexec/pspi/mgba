@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+
+mountpoint -q /var/mnt/data
+mkdir -p /var/mnt/data/saves/mgba "$HOME/.config/mgba"
+cp --update=none /usr/share/pspi/mgba/config.ini "$HOME/.config/mgba/"
+exec mgba -f "$@"

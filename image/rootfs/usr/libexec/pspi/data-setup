@@ -1,0 +1,36 @@
+#!/bin/bash
+set -euo pipefail
+
+root=$(findmnt -no SOURCE /sysroot)
+disk=/dev/$(lsblk -no PKNAME "$root")
+part=${root%3}4
+parts=$(partx -g -o NR "$disk" | wc -l)
+
+made=$([ "$parts" -lt 4 ] || sfdisk --part-label "$disk" 4)
+
+if [ "$parts" -ge 4 ] && [ "$made" != pspi-new ]; then
+    exit 0
+fi
+
+plymouth display-message --text="Setting up storage…" || true
+
+if [ "$parts" -lt 4 ]; then
+    sfdisk --relocate gpt-bak-std --no-reread "$disk"
+    echo ", 10GiB" | sfdisk -N 3 --no-reread "$disk"
+    partx -u -n 3 "$disk"
+    mount -o remount,rw /sysroot
+    resize2fs "$root"
+    echo "name=pspi-new, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7" | sfdisk --append --no-reread "$disk"
+    partx -a -n 4 "$disk" || partx -u -n 4 "$disk"
+fi
+mkfs.exfat -L PSPI "$part"
+
+mnt=$(mktemp -d)
+mount "$part" "$mnt"
+mkdir -p "$mnt/roms/psp" "$mnt/bios" "$mnt/saves" "$mnt/apps" "$mnt/backgrounds" "$mnt/music" "$mnt/videos"
+umount "$mnt"
+rmdir "$mnt"
+sync "$part"
+sfdisk --no-reread --part-label "$disk" 4 pspi-data
+udevadm trigger --settle "$part"
+plymouth hide-message --text="Setting up storage…" || true

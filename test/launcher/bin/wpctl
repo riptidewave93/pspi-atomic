@@ -1,0 +1,119 @@
+#!/bin/bash
+# Fake wpctl for the launcher tests: the output formats of WirePlumber 1.6, state in $WPCTL_STATE.
+# WPCTL_SINKS=one gives a single sink, WPCTL_SINKS=none acts as if PipeWire is not running, WPCTL_SINKS=bt adds a Bluetooth sink as the default.
+dir=${WPCTL_STATE:-/tmp/wpctl}
+mkdir -p "$dir"
+echo "wpctl $*" >> "$dir/log"
+
+if [ "$WPCTL_SINKS" = none ]; then
+    echo "Could not connect to PipeWire" >&2
+    exit 2
+fi
+if [ ! -f "$dir/sinks" ]; then
+    printf '41\tSpeaker\n' > "$dir/sinks"
+    if [ "$WPCTL_SINKS" != one ]; then
+        printf '46\tHeadphones\n' >> "$dir/sinks"
+    fi
+    echo 41 > "$dir/default"
+    if [ "$WPCTL_SINKS" = bt ]; then
+        printf '52\tCloud Phones\n' >> "$dir/sinks"
+        echo 52 > "$dir/default"
+        echo 60 > "$dir/vol-52"
+        echo 0 > "$dir/mute-52"
+    fi
+    echo 40 > "$dir/vol-41"
+    echo 0 > "$dir/mute-41"
+    echo 75 > "$dir/vol-46"
+    echo 0 > "$dir/mute-46"
+fi
+id=$(cat "$dir/default")
+
+if [ "$1" = status ]; then
+    printf "PipeWire 'pipewire-0' [1.6.12, pspi@pspi, cookie:1]\n └─ Clients:\n        30. WirePlumber                         [1.6.12, pspi@pspi, pid:11]\n\n"
+    printf 'Audio\n ├─ Devices:\n │      40. Built-in Audio                      [alsa]\n │  \n ├─ Sinks:\n'
+    while IFS=$'\t' read -r n name; do
+        mark=" "
+        if [ "$n" = "$id" ]; then
+            mark="*"
+        fi
+        muted=""
+        if [ "$(cat "$dir/mute-$n")" = 1 ]; then
+            muted=" MUTED"
+        fi
+        printf ' │  %s   %s. %-35s [vol: %d.%02d%s]\n' "$mark" "$n" "$name" $(($(cat "$dir/vol-$n") / 100)) $(($(cat "$dir/vol-$n") % 100)) "$muted"
+    done < "$dir/sinks"
+    printf ' │  \n ├─ Sources:\n │  \n ├─ Filters:\n │  \n └─ Streams:\n\n'
+    printf 'Video\n ├─ Devices:\n │  \n ├─ Sinks:\n │      60. Not An Audio Sink                  \n │  \n └─ Streams:\n\n'
+    printf 'Settings\n └─ Default Configured Devices:\n         0. Audio/Sink    speaker\n'
+    exit 0
+fi
+
+if [ "$1" = clear-default ]; then
+    exit 0
+fi
+
+if [ "$1" = inspect ]; then
+    if [ "$(sed -n "s/^$id\t//p" "$dir/sinks")" = "Cloud Phones" ]; then
+        echo '    api.bluez5.address = "AA:BB:CC:00:00:00"'
+    fi
+    echo "  * node.name = \"sink-$id\""
+    exit 0
+fi
+
+limit=""
+if [ "$2" = -l ]; then
+    limit=$(($3 * 100))
+    set -- "$1" "${@:4}"
+fi
+if [ "$2" != @DEFAULT_AUDIO_SINK@ ] && [ "$1" != set-default ]; then
+    echo "UNHANDLED wpctl $*" >> "$dir/log"
+    exit 2
+fi
+
+if [ "$1" = get-volume ]; then
+    muted=""
+    if [ "$(cat "$dir/mute-$id")" = 1 ]; then
+        muted=" [MUTED]"
+    fi
+    printf 'Volume: %d.%02d%s\n' $(($(cat "$dir/vol-$id") / 100)) $(($(cat "$dir/vol-$id") % 100)) "$muted"
+    exit 0
+fi
+
+if [ "$1" = set-volume ]; then
+    vol=$(cat "$dir/vol-$id")
+    if [ "$3" = 5%+ ]; then
+        vol=$((vol + 5))
+    fi
+    if [ "$3" = 5%- ]; then
+        vol=$((vol - 5))
+    fi
+    if [[ $3 == 0.* ]]; then
+        vol=$((10#${3#0.}))
+    fi
+    if [ -n "$limit" ] && [ "$vol" -gt "$limit" ]; then
+        vol=$limit
+    fi
+    if [ "$vol" -lt 0 ]; then
+        vol=0
+    fi
+    echo "$vol" > "$dir/vol-$id"
+    exit 0
+fi
+
+if [ "$1" = set-mute ]; then
+    mute=$3
+    if [ "$3" = toggle ]; then
+        mute=$((1 - $(cat "$dir/mute-$id")))
+    fi
+    echo "$mute" > "$dir/mute-$id"
+    exit 0
+fi
+
+if [ "$1" = set-default ] && grep -q "^$2"$'\t' "$dir/sinks"; then
+    echo "$2" > "$dir/default"
+    exit 0
+fi
+
+echo "UNHANDLED wpctl $*" >> "$dir/log"
+echo "Node '$2' not found" >&2
+exit 3

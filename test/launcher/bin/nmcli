@@ -1,0 +1,242 @@
+#!/bin/bash
+# Fake nmcli for the launcher tests: the output formats of nmcli 1.58 terse mode, canned networks from scan.txt.
+# State lives in $NMCLI_STATE. The password of every secured network is "letmein1".
+dir=${NMCLI_STATE:-/tmp/nmcli}
+scan=$(dirname "$0")/../scan.txt
+delay=${NMCLI_DELAY:-0.1}
+mkdir -p "$dir"
+touch "$dir/saved"
+echo "nmcli $*" >> "$dir/log"
+
+esc() {
+    local s=${1//\\/\\\\}
+    printf '%s' "${s//:/\\:}"
+}
+uuid() {
+    printf '%08x-0000-4000-8000-000000000000' "$(printf '%s' "$1" | cksum | cut -d' ' -f1)"
+}
+security() {
+    local line e
+    e=$(esc "$1")
+    while IFS= read -r line; do
+        if [ "${line%:*:*:*}" = "$e" ]; then
+            line=${line#"$e":}
+            printf '%s' "${line%:*:*}"
+            return 0
+        fi
+    done < "$scan"
+    return 1
+}
+ipv4() {
+    sed -n "s/^$2://p" "$dir/ipv4-$1"
+}
+valid() {
+    local ip=${1%/*} o
+    [[ $ip =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    for o in ${ip//./ }; do
+        [ "$o" -le 255 ] || return 1
+    done
+}
+fail() {
+    echo "$2" >&2
+    exit "$1"
+}
+activate() {
+    local name=$1 u=$2 sec=$3
+    sleep "$delay"
+    if [ -n "$sec" ] && [ "$sec" != "--" ] && [ "$sec" != "OWE" ] && [ "$(cat "$dir/psk-$u")" != letmein1 ]; then
+        fail 4 "Error: Connection activation failed: Secrets were required, but not provided."
+    fi
+    printf '%s' "$name" > "$dir/active"
+    link up 62
+    echo "Device 'wlan0' successfully activated with '$u'."
+    exit 0
+}
+
+link() {
+    if [ -n "$PSPI_ROOT" ] && [ -d "$PSPI_ROOT/sys/class/net/wlp1s0" ]; then
+        echo "$1" > "$PSPI_ROOT/sys/class/net/wlp1s0/operstate"
+        sed -i "s/^ wlp1s0: 0000 *[0-9]*\./ wlp1s0: 0000   $2./" "$PSPI_ROOT/proc/net/wireless"
+    fi
+}
+
+active=$(cat "$dir/active" 2>/dev/null)
+if [ "$*" = "-g STATE general" ]; then
+    echo "${NM_STATE:-connected}"
+    exit 0
+fi
+args="$*"
+
+if [ "$args" = "-t -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS device show" ]; then
+    printf 'GENERAL.DEVICE:lo\nGENERAL.TYPE:loopback\nGENERAL.STATE:100 (connected (externally))\nGENERAL.CONNECTION:lo\nIP4.ADDRESS[1]:127.0.0.1/8\n\n'
+    state="30 (disconnected)"
+    addr=""
+    if [ -n "$active" ]; then
+        state="100 (connected)"
+        u=$(uuid "$active")
+        addr=192.168.1.20/24
+        if [ "$(ipv4 "$u" ipv4.method)" = manual ]; then
+            addr=$(ipv4 "$u" ipv4.addresses)
+        fi
+    fi
+    if [ -f "$dir/off" ]; then
+        state="20 (unavailable)"
+    fi
+    printf 'GENERAL.DEVICE:wlan0\nGENERAL.TYPE:wifi\nGENERAL.STATE:%s\nGENERAL.CONNECTION:%s\n' "$state" "$active"
+    if [ -n "$addr" ]; then
+        printf 'IP4.ADDRESS[1]:%s\n' "$addr"
+    fi
+    exit 0
+fi
+
+if [[ $args == "-t -f IN-USE,SSID,SECURITY,SIGNAL,FREQ device wifi list --rescan "* ]]; then
+    if [ -f "$dir/off" ]; then
+        exit 0
+    fi
+    if [ "${*: -1}" = yes ]; then
+        sleep "$delay"
+    fi
+    while IFS= read -r line; do
+        mark=" "
+        if [ -n "$active" ] && [ "${line%:*:*:*}" = "$(esc "${active% 5 GHz}")" ]; then
+            mark="*"
+        fi
+        printf '%s:%s\n' "$mark" "$line"
+    done < "$scan"
+    exit 0
+fi
+
+if [ "$args" = "-t -f NAME,UUID,TYPE connection show" ]; then
+    echo "lo:$(uuid lo):loopback"
+    cat "$dir/saved"
+    exit 0
+fi
+
+if [[ $args == "-t -f ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,802-11-wireless.band connection show uuid "* ]]; then
+    u=${*: -1}
+    [ -f "$dir/ipv4-$u" ] || fail 10 "Error: $u - no such connection profile."
+    for prop in ${3//,/ }; do
+        grep "^$prop:" "$dir/ipv4-$u"
+    done
+    exit 0
+fi
+
+if [ "$1 $2 $3 $4 $5" = "-w 45 device wifi connect" ]; then
+    ssid=$6
+    shift 6
+    pw=""
+    hidden=no
+    while [ $# -gt 0 ]; do
+        if [ "$1" = password ]; then
+            pw=$2
+        fi
+        if [ "$1" = hidden ]; then
+            hidden=$2
+        fi
+        shift 2
+    done
+    sec=$(security "$ssid")
+    found=$?
+    if [ "$hidden" = yes ] && [ "$found" != 0 ]; then
+        sec=${pw:+WPA2}
+        found=0
+    fi
+    [ "$found" = 0 ] || fail 10 "Error: No network with SSID '$ssid' found."
+    u=$(uuid "$ssid")
+    if ! grep -q ":$u:" "$dir/saved"; then
+        echo "$(esc "$ssid"):$u:802-11-wireless" >> "$dir/saved"
+        printf '%s' "$ssid" > "$dir/name-$u"
+        printf 'ipv4.method:auto\nipv4.addresses:\nipv4.gateway:\nipv4.dns:\n802-11-wireless.band:\nconnection.autoconnect-priority:0\n' > "$dir/ipv4-$u"
+    fi
+    printf '%s' "$pw" > "$dir/psk-$u"
+    activate "$ssid" "$u" "$sec"
+fi
+
+if [ "$1 $2 $3 $4" = "-w 45 connection up" ]; then
+    u=$6
+    if [ "$5" = id ]; then
+        u=$(uuid "$6")
+    fi
+    grep -q ":$u:" "$dir/saved" || fail 10 "Error: unknown connection '$u'."
+    name=$(cat "$dir/name-$u")
+    activate "$name" "$u" "$(security "$name")"
+fi
+
+if [ "$args" = "device disconnect wlan0" ]; then
+    rm -f "$dir/active"
+    link down 0
+    echo "Device 'wlan0' successfully disconnected."
+    exit 0
+fi
+
+if [ "$1 $2 $3" = "connection delete uuid" ]; then
+    shift 2
+    while [ $# -gt 0 ]; do
+        u=$2
+        shift 2
+        grep -q ":$u:" "$dir/saved" || fail 10 "Error: unknown connection '$u'."
+        name=$(cat "$dir/name-$u")
+        grep -v ":$u:" "$dir/saved" > "$dir/saved.new"
+        mv "$dir/saved.new" "$dir/saved"
+        rm -f "$dir/name-$u" "$dir/psk-$u" "$dir/ipv4-$u"
+        if [ "$active" = "$name" ]; then
+            rm -f "$dir/active"
+            link down 0
+        fi
+        echo "Connection '$name' ($u) successfully deleted."
+    done
+    exit 0
+fi
+
+if [ "$1 $2" = "connection clone" ]; then
+    u=$4
+    if [ "$3" = id ]; then
+        u=$(uuid "$4")
+    fi
+    grep -q ":$u:" "$dir/saved" || fail 10 "Error: unknown connection '$4'."
+    c=$(uuid "$5")
+    echo "$(esc "$5"):$c:802-11-wireless" >> "$dir/saved"
+    printf '%s' "$5" > "$dir/name-$c"
+    cp "$dir/psk-$u" "$dir/psk-$c"
+    cp "$dir/ipv4-$u" "$dir/ipv4-$c"
+    echo "$(cat "$dir/name-$u") ($u) cloned as $5 ($c)."
+    exit 0
+fi
+
+if [ "$1 $2" = "connection modify" ]; then
+    u=$4
+    if [ "$3" = id ]; then
+        u=$(uuid "$4")
+    fi
+    [ -f "$dir/ipv4-$u" ] || fail 10 "Error: unknown connection '$u'."
+    shift 4
+    cp "$dir/ipv4-$u" "$dir/ipv4-$u.new"
+    while [ $# -gt 0 ]; do
+        prop=$1
+        value=$2
+        shift 2
+        if [ "$prop" = ipv4.addresses ] && [ -n "$value" ] && ! valid "$value"; then
+            fail 2 "Error: failed to modify ipv4.addresses: invalid IP address: Invalid IPv4 address '${value%/*}'."
+        fi
+        if [ "$prop" = ipv4.gateway ] && [ -n "$value" ] && ! valid "$value"; then
+            fail 2 "Error: failed to modify ipv4.gateway: invalid gateway address '$value'."
+        fi
+        sed -i "s|^$prop:.*|$prop:${value// /,}|" "$dir/ipv4-$u.new"
+    done
+    if [ "$(sed -n 's/^ipv4.method://p' "$dir/ipv4-$u.new")" = manual ] && [ -z "$(sed -n 's/^ipv4.addresses://p' "$dir/ipv4-$u.new")" ]; then
+        fail 1 "Error: Failed to modify connection '$(cat "$dir/name-$u")': ipv4.method: method 'manual' requires at least an address, a route, or CLAT set to 'force'"
+    fi
+    if [ "$(sed -n 's/^ipv4.method://p' "$dir/ipv4-$u.new")" = auto ] && [ -n "$(sed -n 's/^ipv4.gateway://p' "$dir/ipv4-$u.new")" ]; then
+        fail 1 "Error: Failed to modify connection '$(cat "$dir/name-$u")': ipv4.gateway: gateway cannot be set if there are no addresses configured"
+    fi
+    mv "$dir/ipv4-$u.new" "$dir/ipv4-$u"
+    exit 0
+fi
+
+if [ "$args" = "device reapply wlan0" ]; then
+    echo "Connection successfully reapplied to device 'wlan0'."
+    exit 0
+fi
+
+echo "UNHANDLED nmcli $*" >> "$dir/log"
+fail 2 "Error: fake nmcli does not handle: $*"

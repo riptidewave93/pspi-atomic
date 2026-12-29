@@ -1,0 +1,12 @@
+[Unit]
+Description=Test access point on the second simulated radio
+BindsTo=sys-subsystem-net-devices-wlan1.device
+After=sys-subsystem-net-devices-wlan1.device
+
+[Service]
+ExecStartPre=/usr/sbin/ip address replace 192.168.50.1/24 dev wlan1
+ExecStartPre=/usr/sbin/hostapd -B /usr/share/pspi-vm/hostapd.conf
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/dev/null --port=0 --interface=wlan1 --bind-interfaces --dhcp-range=192.168.50.10,192.168.50.99,1h
+
+[Install]
+WantedBy=sys-subsystem-net-devices-wlan1.device

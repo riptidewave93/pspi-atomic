@@ -1,0 +1,13 @@
+[Unit]
+Description=PSPi buttons, sticks and backlight
+After=systemd-modules-load.service
+
+[Service]
+ExecStart=/usr/libexec/pspi/gamepad --dim 300
+StateDirectory=pspi-gamepad
+RuntimeDirectory=pspi-gamepad
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

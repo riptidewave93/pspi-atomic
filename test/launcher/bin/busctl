@@ -1,0 +1,3 @@
+#!/bin/bash
+# Fake busctl for the update script: NetworkManager's Metered property, from METERED.
+echo "${METERED:-u 4}"

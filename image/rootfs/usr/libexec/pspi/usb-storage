@@ -1,0 +1,51 @@
+#!/bin/bash
+set -euo pipefail
+
+g=/sys/kernel/config/usb_gadget/pspi
+lun=$g/functions/mass_storage.0/lun.0
+root=$(findmnt -no SOURCE /sysroot)
+part=${root%3}4
+
+if [ "$1" = start ]; then
+    systemctl stop var-mnt-data.mount
+    modprobe libcomposite
+    mkdir -p "$g/strings/0x409" "$g/configs/c.1/strings/0x409" "$g/functions/mass_storage.0"
+    echo 0x1d6b > "$g/idVendor"
+    echo 0x0104 > "$g/idProduct"
+    echo "PSPi Atomic" > "$g/strings/0x409/manufacturer"
+    echo "PSPi Atomic data" > "$g/strings/0x409/product"
+    cut -c1-16 /etc/machine-id > "$g/strings/0x409/serialnumber"
+    echo Storage > "$g/configs/c.1/strings/0x409/configuration"
+    echo 500 > "$g/configs/c.1/MaxPower"
+    echo 1 > "$lun/removable"
+    echo "$part" > "$lun/file"
+    if [ ! -e "$g/configs/c.1/mass_storage.0" ]; then
+        ln -s "$g/functions/mass_storage.0" "$g/configs/c.1/"
+    fi
+    for r in /sys/class/usb_role/*/role; do
+        if [ -e "$r" ]; then
+            echo device > "$r"
+        fi
+    done
+    ls /sys/class/udc | head -n 1 > "$g/UDC"
+fi
+
+if [ "$1" = stop ]; then
+    udc=$(cat "$g/UDC" 2> /dev/null || true)
+    if [ -n "$udc" ]; then
+        echo > "$g/UDC"
+    fi
+    if [ -e "$lun/file" ]; then
+        echo > "$lun/file"
+    fi
+    for r in /sys/class/usb_role/*/role; do
+        if [ -e "$r" ]; then
+            echo host > "$r"
+        fi
+    done
+    udevadm settle
+    if ! mountpoint -q /var/mnt/data; then
+        fsck.exfat -a "$part" || true
+        systemctl start var-mnt-data.mount
+    fi
+fi

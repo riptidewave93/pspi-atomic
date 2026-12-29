@@ -1,0 +1,3 @@
+rm -f "$XDG_RUNTIME_DIR/pspi-osd"
+mkfifo "$XDG_RUNTIME_DIR/pspi-osd"
+pspi-osd <> "$XDG_RUNTIME_DIR/pspi-osd" &

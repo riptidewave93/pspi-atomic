@@ -1,0 +1,15 @@
+[Unit]
+Description=Download and stage a system update: %i
+ConditionPathExists=/run/ostree-booted
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pspi/update %i
+ExecStopPost=/bin/sh -c 'test "$$SERVICE_RESULT" = success || rm -f /run/pspi-update/status'
+RuntimeDirectory=pspi-update
+RuntimeDirectoryPreserve=yes
+StateDirectory=pspi-update
+TimeoutStartSec=2h
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle

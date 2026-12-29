@@ -1,0 +1,262 @@
+# font = "/path/to/font.ttf"
+
+[theme]
+# color = "#1679b0"
+# palette = ["#2f5d9e", "#8a3a6e", "#3f7f4a", "#c0607e", "#1f8a80", "#c8902a",
+#            "#1679b0", "#d0603e", "#7f8a2e", "#b4521e", "#5a4c94", "#a3243a"]
+# image = ""
+# waves = "Silk"
+
+[[categories]]
+name = "Settings"
+icon = "gear"
+
+  [[categories.items]]
+  name = "USB Storage"
+  info = "Copy files from a computer"
+  icon = "usb"
+  setting = "usb"
+
+  [[categories.items]]
+  name = "Network"
+  info = "Wi-Fi"
+  icon = "wifi"
+  setting = "wifi"
+
+  [[categories.items]]
+  name = "Bluetooth"
+  info = "Controllers and headphones"
+  icon = "bluetooth"
+  setting = "bluetooth"
+
+  [[categories.items]]
+  name = "Display"
+  info = "Brightness and auto dim"
+  icon = "screen"
+  setting = "display"
+
+  [[categories.items]]
+  name = "Sound"
+  info = "Volume and output"
+  icon = "sound"
+  setting = "sound"
+
+  [[categories.items]]
+  name = "Theme"
+  info = "Color, image and waves"
+  icon = "palette"
+  setting = "color"
+
+  [[categories.items]]
+  name = "Date and Time"
+  info = "Clock, timezone and date format"
+  icon = "clock"
+  setting = "datetime"
+
+  [[categories.items]]
+  name = "System"
+  info = "SSH and updates"
+  icon = "gear"
+  setting = "system"
+
+    [[categories.items.items]]
+    name = "SSH Server"
+    info = "Checking"
+    icon = "wifi"
+    setting = "ssh"
+
+    [[categories.items.items]]
+    name = "Auto Update"
+    info = "Checking"
+    icon = "clock"
+    setting = "autoupdate"
+
+    [[categories.items.items]]
+    name = "Search for Updates"
+    info = "Check now"
+    icon = "restart"
+    setting = "update"
+
+    [[categories.items.items]]
+    name = "Factory Reset"
+    info = "Erase settings, keep games and saves"
+    icon = "restart"
+
+      [[categories.items.items.items]]
+      name = "Cancel"
+      info = "Keep everything as it is"
+      icon = "close"
+      setting = "cancel"
+
+      [[categories.items.items.items]]
+      name = "Erase and Restart"
+      info = "Settings, Wi-Fi, pairings and browser data"
+      icon = "restart"
+      setting = "reset"
+      command = "systemctl start pspi-reset.service"
+
+  [[categories.items]]
+  name = "About"
+  info = "Version and storage"
+  icon = "info"
+  setting = "about"
+
+[[categories]]
+name = "Music"
+icon = "note"
+
+  [[categories.items]]
+  name = "Now Playing"
+  icon = "play"
+  setting = "playing"
+
+  [[categories.items]]
+  name = "Artists"
+  icon = "user"
+  setting = "artists"
+
+  [[categories.items]]
+  name = "Albums"
+  icon = "disc"
+  setting = "albums"
+
+  [[categories.items]]
+  name = "Songs"
+  icon = "note"
+  setting = "songs"
+
+  [[categories.items]]
+  name = "Folders"
+  icon = "folder"
+  setting = "folders"
+
+  [[categories.items]]
+  name = "Search"
+  icon = "search"
+  setting = "search"
+
+[[categories]]
+name = "Videos"
+icon = "film"
+folder = "videos"
+extensions = ["mp4", "mkv", "webm", "avi", "mov", "m4v"]
+command = "/usr/libexec/pspi/video"
+home_quits = true
+
+[[categories]]
+name = "Systems"
+icon = "pad"
+
+  [[categories.items]]
+  name = "Handheld"
+  info = "mGBA"
+  icon = "handheld"
+
+    [[categories.items.items]]
+    name = "Lantern Run"
+    info = "Last played yesterday"
+    icon = "cart"
+    command = "echo mgba lantern-run.gba && sleep 1"
+
+    [[categories.items.items]]
+    name = "Moss Knight"
+    info = "Never played"
+    icon = "cart"
+    command = "echo mgba moss-knight.gba && sleep 1"
+
+    [[categories.items.items]]
+    name = "Signal Lost"
+    info = "Never played"
+    icon = "cart"
+    command = "echo mgba signal-lost.gba && sleep 1"
+
+  [[categories.items]]
+  name = "Home Console"
+  info = "Snes9x"
+  icon = "pad"
+
+    [[categories.items.items]]
+    name = "Pixel Drift"
+    info = "2 players"
+    icon = "cart"
+    command = "echo snes9x pixel-drift.sfc && sleep 1"
+
+    [[categories.items.items]]
+    name = "Harbor Tactics"
+    info = "Never played"
+    icon = "cart"
+    command = "echo snes9x harbor-tactics.sfc && sleep 1"
+
+  [[categories.items]]
+  name = "Disc Console"
+  info = "PCSX ReARMed"
+  icon = "disc"
+
+    [[categories.items.items]]
+    name = "Glass Orbit"
+    info = "Disc 1 of 2"
+    icon = "disc"
+    command = "echo pcsx glass-orbit.chd && sleep 1"
+
+    [[categories.items.items]]
+    name = "Neon Ferry"
+    info = "Never played"
+    icon = "disc"
+    command = "echo pcsx neon-ferry.chd && sleep 1"
+
+    [[categories.items.items]]
+    name = "Cinder Valley"
+    info = "Never played"
+    icon = "disc"
+    command = "echo pcsx cinder-valley.chd && sleep 1"
+
+  [[categories.items]]
+  name = "Arcade"
+  info = "FinalBurn Neo"
+  icon = "folder"
+
+    [[categories.items.items]]
+    name = "Comet Brawl"
+    info = "Never played"
+    icon = "cart"
+    command = "echo fbneo comet-brawl.zip && sleep 1"
+
+[[categories]]
+name = "Recent"
+icon = "clock"
+
+  [[categories.items]]
+  name = "Lantern Run"
+  info = "Handheld"
+  icon = "cart"
+  command = "echo mgba lantern-run.gba && sleep 1"
+
+  [[categories.items]]
+  name = "Glass Orbit"
+  info = "Disc Console"
+  icon = "disc"
+  command = "echo pcsx glass-orbit.chd && sleep 1"
+
+  [[categories.items]]
+  name = "Pixel Drift"
+  info = "Home Console"
+  icon = "cart"
+  command = "echo snes9x pixel-drift.sfc && sleep 1"
+
+[[power]]
+name = "Screen Off"
+info = "Any button wakes it"
+icon = "moon"
+setting = "screenoff"
+
+[[power]]
+name = "Restart"
+info = "systemctl reboot"
+icon = "restart"
+command = "echo systemctl reboot"
+
+[[power]]
+name = "Power Off"
+info = "systemctl poweroff"
+icon = "power"
+command = "echo systemctl poweroff"

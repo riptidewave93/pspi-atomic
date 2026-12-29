@@ -1,0 +1,23 @@
+[package]
+name = "pspi-launcher"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+sdl2 = "0.39"
+glow = "0.18"
+fontdue = "0.9"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+png = "0.18"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+libc = "0.2"
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+async-channel = "2"
+lofty = "0.26"
+deunicode = "1"
+
+[profile.release]
+lto = true
+strip = true

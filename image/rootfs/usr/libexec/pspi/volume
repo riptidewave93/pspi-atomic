@@ -1,0 +1,44 @@
+#!/bin/sh
+sink=@DEFAULT_AUDIO_SINK@
+dir=${XDG_STATE_HOME:-$HOME/.local/state}/pspi
+out=speaker
+old=phones
+status=$(od -An -tu1 -j4 -N1 "$PSPI_ROOT/dev/shm/my_shm" 2> /dev/null)
+if [ -n "$status" ] && [ $((status & 8)) = 0 ]; then
+    out=phones
+    old=speaker
+fi
+if wpctl inspect "$sink" 2> /dev/null | grep -q api.bluez5; then
+    out=bluetooth
+fi
+if [ "$1$out" = outputbluetooth ]; then
+    exit 0
+fi
+mkdir -p "$dir"
+
+if [ "$1" = up ]; then
+    wpctl set-mute "$sink" 0
+    wpctl set-volume -l 1 "$sink" 5%+
+fi
+if [ "$1" = down ]; then
+    wpctl set-volume "$sink" 5%-
+fi
+if [ "$1" = mute ]; then
+    wpctl set-mute "$sink" toggle
+fi
+if [ "$1" = output ]; then
+    wpctl get-volume "$sink" | awk '{ print $2 }' > "$dir/volume-$old"
+fi
+if [ "$1" = output ] && [ -s "$dir/volume-$out" ]; then
+    wpctl set-volume "$sink" "$(cat "$dir/volume-$out")"
+fi
+
+state=$(wpctl get-volume "$sink")
+echo "$state" | awk '{ print $2 }' > "$dir/volume-$out"
+level=$(echo "$state" | awk '{ print int($2 * 100 + 0.5) }')
+muted=$(echo "$state" | grep -o MUTED)
+phones=$(echo "$out" | grep -oE "phones|bluetooth")
+osd=$XDG_RUNTIME_DIR/pspi-osd
+if [ -p "$osd" ]; then
+    echo "$level${muted:+ muted}${phones:+ phones}" 1<> "$osd"
+fi

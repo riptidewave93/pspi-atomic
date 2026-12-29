@@ -1,0 +1,21 @@
+--- a/src/seat.c
++++ b/src/seat.c
+@@ -535,6 +535,9 @@
+ 		}
+ 	}
+ 	wlr_seat_set_capabilities(seat->wlr_seat, caps);
++	if (!(caps & WL_SEAT_CAPABILITY_POINTER)) {
++		cursor_set_visible(seat, false);
++	}
+ }
+ 
+ static void
+@@ -673,7 +676,7 @@
+ 	seat->input_method_relay = input_method_relay_create(seat);
+ 
+ 	seat->xcursor_manager = NULL;
+-	seat->cursor_visible = true;
++	seat->cursor_visible = false;
+ 	seat->cursor = wlr_cursor_create();
+ 	if (!seat->cursor) {
+ 		wlr_log(WLR_ERROR, "unable to create cursor");

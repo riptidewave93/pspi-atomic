@@ -1,0 +1,27 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2711";
+
+	fragment@0 {
+		target-path = "/";
+		__overlay__ {
+			i2c-pspi {
+				compatible = "i2c-gpio";
+				sda-gpios = <&gpio 2 0>;
+				scl-gpios = <&gpio 3 0>;
+				i2c-gpio,delay-us = <5>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+			};
+		};
+	};
+
+	fragment@1 {
+		target-path = "/aliases";
+		__overlay__ {
+			i2c20 = "/i2c-pspi";
+		};
+	};
+};

@@ -1,0 +1,7 @@
+[Unit]
+Description=Quit the boot splash behind the launcher
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/usr/bin/plymouth quit --retain-splash

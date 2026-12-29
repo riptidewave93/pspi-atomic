@@ -1,0 +1,7 @@
+[Unit]
+Description=Turn automatic updates on or off: %i
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/systemctl stop pspi-update@auto.service
+ExecStart=/usr/bin/systemctl %i --now pspi-update.timer

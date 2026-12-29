@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=PSPi Atomic
+Description=PSPi Atomic boot splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/pspi
+ScriptFile=/usr/share/plymouth/themes/pspi/pspi.script

@@ -1,0 +1,165 @@
+#!/bin/bash
+set -euo pipefail
+
+src=${1:-/usr/lib/pspi/esp}
+esp=${2:-/run/pspi-esp}
+state=${3:-/var/lib/pspi-esp}
+deploys=${4:-/sysroot/ostree/deploy}
+stage=$esp/pspi/overlays/pspi-sync
+backup=$esp/pspi-backup
+phase=check
+part=
+target=
+
+finish() {
+    if [ "$phase" = stage ]; then
+        rm -rf "$stage" "$backup.new"
+        sync -f "$esp"
+        rm -f "$state/busy"
+        echo "boot partition left as it was, the new files could not be prepared" >&2
+    fi
+    if [ -n "$part" ] && mountpoint -q "$esp"; then
+        umount "$esp"
+    fi
+    if [ -n "$target" ]; then
+        mount -t vfat -o "$options" "$part" "$target"
+    fi
+}
+trap finish EXIT
+
+if [ $# = 0 ]; then
+    root=$(findmnt -no SOURCE /sysroot)
+    part=${root%3}1
+    type=$(lsblk -dno PARTTYPE "$part")
+    if [ "$type" != c12a7328-f81f-11d2-ba4b-00a0c93ec93b ]; then
+        echo "$part is not the boot partition" >&2
+        exit 1
+    fi
+    where=$({ findmnt -nro TARGET "$part" || true; } | head -n 1)
+    if [ -n "$where" ]; then
+        options=$(findmnt -nro OPTIONS "$part" | head -n 1 | sed 's/,seclabel//')
+        if ! umount "$where"; then
+            echo "boot partition is in use at $where, trying again at the next boot"
+            exit 0
+        fi
+        target=$where
+    fi
+    if [ -e "$state/busy" ]; then
+        echo "the last update was interrupted, checking the boot partition"
+        fsck.fat -a "$part" || [ $? = 1 ]
+    fi
+    mount -t vfat -o dirsync,noatime,umask=0077 "$part" "$esp"
+fi
+
+if [ -e "$esp/pspi-prev" ]; then
+    echo "the previous version was started with L and R, boot partition left alone"
+    exit 0
+fi
+if [ ! -s "$esp/config.txt" ] || [ ! -s "$esp/pspi/rpi-u-boot.bin" ]; then
+    echo "boot partition does not have the PSPi layout, left alone" >&2
+    exit 1
+fi
+
+mapfile -t files < <(find "$src" -type f -printf '%P\n' |
+    sed -E 's/^(start|fixup)(4[a-z]*)\..*/2\2 &/; t; s/^pspi\/rpi-u-boot\.bin$/3 &/; t; s/^config\.txt$/5 &/; t; s/^[^/]*\.txt$/4 &/; t; s/^/1 /' |
+    LC_ALL=C sort | cut -d ' ' -f 2-)
+
+if [ ! -e "$state/installed" ]; then
+    : > "$state/installed"
+fi
+changed=()
+for f in "${files[@]}"; do
+    if cmp -s "$src/$f" "$esp/$f"; then
+        continue
+    fi
+    edited=no
+    if [[ $f == *.txt ]] && [ -e "$esp/$f" ]; then
+        known=$({ awk -v f="$f" '$2 == f {print $1}' "$state/installed"
+            sha256sum "$src/$f" "$deploys"/*/deploy/*/usr/lib/pspi/esp/"$f" 2> /dev/null || true; } | cut -d ' ' -f 1)
+        sum=$(sha256sum < "$esp/$f")
+        moved=$(sed -E 's/^dtoverlay=dwc2,dr_mode=(host|peripheral|otg)\r?$/dtoverlay=pspi-usb/' "$esp/$f" | sha256sum)
+        first=no
+        if ! awk '{print $2}' "$state/installed" | grep -qxF "$f"; then
+            first=yes
+        fi
+        edited=yes
+        if grep -qxF "${sum%% *}" <<< "$known"; then
+            edited=no
+        fi
+        if [ "$first" = yes ] && grep -qxF "${moved%% *}" <<< "$known"; then
+            edited=no
+        fi
+    fi
+    if [ "$edited" = yes ]; then
+        echo "kept $f, it was edited by hand"
+        continue
+    fi
+    changed+=("$f")
+done
+
+if [ ${#changed[@]} -gt 0 ]; then
+    switching=no
+    if grep -qs switch "$state/busy"; then
+        switching=yes
+    fi
+    if [ "$switching" = no ]; then
+        echo stage > "$state/busy"
+        sync "$state/busy" "$state"
+        phase=stage
+    fi
+
+    rm -rf "$stage" "$backup.new"
+    mkdir -p "$stage"
+    for f in "${changed[@]}"; do
+        cp "$src/$f" "$stage/${f//\//+}"
+    done
+    if [ "$switching" = no ]; then
+        mkdir "$backup.new"
+        for f in "${files[@]}"; do
+            if [ -e "$esp/$f" ]; then
+                mkdir -p "$(dirname "$backup.new/$f")"
+                cp "$esp/$f" "$backup.new/$f"
+            fi
+        done
+    fi
+    sync -f "$esp"
+    for f in "${changed[@]}"; do
+        dd if="$stage/${f//\//+}" iflag=nocache count=0 status=none
+        cmp "$src/$f" "$stage/${f//\//+}"
+    done
+
+    if [ "$switching" = no ]; then
+        rm -rf "$backup"
+        mv -T "$backup.new" "$backup"
+        sync -f "$esp"
+        echo switch > "$state/busy"
+        sync "$state/busy" "$state"
+    fi
+    phase=switch
+    for f in "${changed[@]}"; do
+        mkdir -p "$(dirname "$esp/$f")"
+        mv -fT "$stage/${f//\//+}" "$esp/$f"
+        echo "updated $f"
+    done
+    sync -f "$esp"
+    echo "boot partition updated, ${#changed[@]} files, used from the next boot"
+fi
+
+for f in "${files[@]}"; do
+    if cmp -s "$src/$f" "$esp/$f"; then
+        echo "$(sha256sum < "$src/$f" | cut -d ' ' -f 1) $f"
+        continue
+    fi
+    awk -v f="$f" '$2 == f' "$state/installed"
+done > "$state/installed.new"
+if ! cmp -s "$state/installed.new" "$state/installed"; then
+    sync "$state/installed.new"
+    mv -f "$state/installed.new" "$state/installed"
+fi
+rm -f "$state/installed.new"
+
+if [ -e "$state/busy" ]; then
+    rm -rf "$stage" "$backup.new"
+    sync -f "$esp"
+    rm -f "$state/busy"
+fi

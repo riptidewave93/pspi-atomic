@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+shopt -s nullglob
+
+logs=/var/mnt/data/logs
+mountpoint -q /var/mnt/data
+mkdir -p "$logs"
+for f in /var/lib/pspi-crash/crash-*.txt; do
+    kept=("$logs"/crash-*.txt)
+    if [ "${#kept[@]}" -gt 9 ]; then
+        rm -f "${kept[@]:0:${#kept[@]}-9}"
+    fi
+    cp "$f" "$logs/"
+    sync "$logs/${f##*/}"
+    rm "$f"
+done

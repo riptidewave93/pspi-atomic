@@ -1,0 +1,12 @@
+[Unit]
+Description=PSPi battery monitor
+Wants=pspi-gamepad.service
+After=pspi-gamepad.service
+
+[Service]
+ExecStart=/usr/libexec/pspi/battery_monitor
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

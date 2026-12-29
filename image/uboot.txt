@@ -1,0 +1,31 @@
+bootcmd=bootflow scan; run bootfail
+bootdelay=0
+bootmenu_0=PSPi=bootflow scan; run bootfail
+boot_targets=mmc
+baudrate=115200
+loadaddr=0x1000000
+arch=arm
+cpu=armv8
+board=rpi
+board_name=rpi
+vendor=raspberrypi
+soc=bcm283x
+usb_ignorelist=0x1050:*,
+bootm_size=0x20000000
+dhcpuboot=usb start; dhcp u-boot.uimg; bootm
+fdt_addr_r=0x05600000
+kernel_addr_r=0x00080000
+kernel_comp_addr_r=0x02000000
+kernel_comp_size=0x03400000
+pxefile_addr_r=0x05500000
+ramdisk_addr_r=0x05700000
+scriptaddr=0x05400000
+stdin=nulldev
+preboot=run lcdpins; run splash; run pspiprev; run linuxdt
+lcdpins=gpio clear 14; gpio clear 15
+splash=setenv stdout serial,vidconsole; setenv stdout serial
+bootfail=lcdputs "\e[1;31m\e[27;38HNo bootable system found\e[0m"
+linuxdt=fdt addr ${fdt_addr}; fdt move ${fdt_addr} ${fdt_addr_r} 0x80000 && load mmc 0:1 ${scriptaddr} pspi/overlays/vc4-kms-v3d-pi4.dtbo && fdt apply ${scriptaddr} && fdt set /soc/serial@7e215040 status disabled && setenv fdt_addr ${fdt_addr_r}; if itest ${fdt_addr} == ${fdt_addr_r}; then fdt rm /i2c-pspi; fdt rm /aliases i2c20; fi
+pspiprev=if i2c dev 20 && i2c read 0x10 0.1 2 ${loadaddr} && itest.w *${loadaddr} == 0x180; then load mmc 0:1 ${loadaddr} pspi/splash-prev.bmp && bmp display ${loadaddr} 0 0; fatwrite mmc 0:1 ${loadaddr} pspi-prev 1; elif test -e mmc 0:1 pspi-prev; then fatrm mmc 0:1 pspi-prev; fi
+stderr=serial
+stdout=serial

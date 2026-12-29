@@ -1,0 +1,125 @@
+#!/bin/bash
+set -uo pipefail
+export LC_ALL=C
+
+mode=$1
+root=${PSPI_ROOT:-}
+run=$root/run/pspi-update
+next=$root/var/lib/pspi-update/next
+version='""'
+staged='""'
+online=$(nmcli -g STATE general)
+
+put() {
+    printf 'state = "%s"\npercent = %d\nsize = %d\nreason = "%s"\nversion = %s\nstaged = %s\n' "$1" "$2" "$3" "$4" "$version" "$staged" > "$run/status.new"
+    mv "$run/status.new" "$run/status"
+}
+
+versions() {
+    host=$(bootc status --json)
+    version=$(jq '.status.booted.image.version // ""' <<< "$host")
+    staged=$(jq '.status.staged | if . and (.downloadOnly | not) then .image.version // "unknown" else "" end' <<< "$host")
+    version=${version:-'""'}
+    staged=${staged:-'""'}
+}
+
+if [ "$mode" = auto ]; then
+    wait=$(($(cat "$next" 2> /dev/null || echo 0) - $(date +%s)))
+    if [ "$wait" -gt 0 ] && [ "$wait" -le 86400 ]; then
+        exit 0
+    fi
+    if [ "$online" != connected ]; then
+        exit 0
+    fi
+    metered=$(busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.NetworkManager Metered)
+    if [ "$metered" = "u 1" ] || [ "$metered" = "u 3" ]; then
+        echo "metered network, not checking"
+        exit 0
+    fi
+    for supply in "$root"/sys/class/power_supply/*; do
+        type=$(cat "$supply/type" 2> /dev/null)
+        if [ "$type" = Battery ] && [ "$(cat "$supply/status")" != Charging ] && [ "$(cat "$supply/capacity")" -lt 30 ]; then
+            echo "battery low, not checking"
+            exit 0
+        fi
+    done
+    launcher=$(ps -C pspi-launcher -o pid= | head -n 1 | tr -d ' ')
+    if [ -n "$launcher" ] && ps --ppid "$launcher" -o pid=,pgid= | awk '$1 == $2 { found = 1 } END { exit !found }'; then
+        echo "a game is running, not checking"
+        exit 0
+    fi
+fi
+
+exec 9> "$run/lock"
+if ! flock -n 9; then
+    flock 9
+    if [ "$mode" = auto ] || grep -qE '^state = "(ready|current)"$' "$run/status"; then
+        exit 0
+    fi
+fi
+
+versions
+put checking 0 0 ""
+rc=0
+held=
+: > "$run/log"
+if [ "$online" != connected ]; then
+    rc=1
+    echo "network is unreachable" > "$run/log"
+fi
+stepped=$(jq '(.status.rollback.image.timestamp // "") > (.status.booted.image.timestamp // "")' <<< "$host")
+if [ "$rc" = 0 ] && [ "$mode" = auto ] && [ "$stepped" = true ] && [ "$staged" = '""' ]; then
+    bootc upgrade --check > "$run/log" 2>&1
+    rc=$?
+    if [ "$rc" = 0 ] && ! grep -q '^Update available' "$run/log"; then
+        held=1
+    fi
+fi
+if [ "$rc" = 0 ] && [ -z "$held" ]; then
+    last=
+    bootc upgrade --quiet --progress-fd 3 3>&1 > "$run/log" 2>&1 9>&- \
+        | jq --unbuffered -r '
+            (select(.type == "ProgressBytes" and .bytesTotal > 0) | "downloading \([.bytes * 100 / .bytesTotal, 100] | min | floor) \(.bytesTotal / 1000000 | ceil)"),
+            (select(.task == "importing" or .task == "staging") | "installing 0 0")' \
+        | while read -r state percent size; do
+            if [ "$state $percent" != "$last" ]; then
+                put "$state" "$percent" "$size" ""
+                last="$state $percent"
+            fi
+        done
+    rc=${PIPESTATUS[0]}
+fi
+cat "$run/log"
+
+versions
+result=current
+reason=
+delay=72000
+if [ -n "$held" ]; then
+    result=held
+fi
+if [ "$rc" != 0 ]; then
+    result=failed
+    reason="see the system journal"
+    delay=7200
+    if grep -qiE 'unauthorized|denied|manifest unknown|name unknown|not found' "$run/log"; then
+        reason="update image not found"
+    fi
+    if grep -qiE 'dial tcp|no such host|name resolution|unreachable|timeout|connection re(set|fused)|unexpected EOF' "$run/log"; then
+        reason="could not reach the update server"
+    fi
+    if grep -qiE 'x509|certificate' "$run/log"; then
+        reason="secure connection failed, check the clock"
+    fi
+    if grep -qiE 'insufficient free space|no space left|min-free-space' "$run/log"; then
+        reason="not enough free space"
+    fi
+    if [ "$online" != connected ]; then
+        result=offline
+    fi
+fi
+if [ "$staged" != '""' ]; then
+    result=ready
+fi
+echo $(($(date +%s) + delay)) > "$next"
+put "$result" 0 0 "$reason"

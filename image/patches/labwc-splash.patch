@@ -1,0 +1,179 @@
+--- a/include/labwc.h
++++ b/include/labwc.h
+@@ -207,6 +207,7 @@
+ 	struct wl_list unmanaged_surfaces;
+ 
+ 	struct seat seat;
++	struct wlr_scene_buffer *splash;
+ 	struct wlr_scene *scene;
+ 	struct wlr_scene_output_layout *scene_layout;
+ 	bool direct_scanout_enabled;
+@@ -460,4 +461,7 @@
+ void constrain_cursor(struct wlr_pointer_constraint_v1
+ 	*constraint);
+ 
++void splash_prepare(void);
++void splash_finish(void);
++
+ #endif /* LABWC_H */
+--- a/src/output.c
++++ b/src/output.c
+@@ -11,9 +11,12 @@
+ #include <assert.h>
+ #include <drm_fourcc.h>
+ #include <glib.h>
++#include <stdlib.h>
+ #include <strings.h>
++#include <wlr/backend/headless.h>
+ #include <wlr/backend/wayland.h>
+ #include <wlr/config.h>
++#include <wlr/render/wlr_renderer.h>
+ #include <wlr/types/wlr_cursor.h>
+ #include <wlr/types/wlr_ext_workspace_v1.h>
+ #include <wlr/types/wlr_gamma_control_v1.h>
+@@ -28,7 +31,9 @@
+ #include "common/mem.h"
+ #include "common/scene-helpers.h"
+ #include "common/string-helpers.h"
++#include "buffer.h"
+ #include "config/rcxml.h"
++#include "img/img-png.h"
+ #include "labwc.h"
+ #include "layers.h"
+ #include "node.h"
+@@ -520,6 +525,93 @@
+ 	return wlr_output_test_state(wlr_output, state);
+ }
+ 
++static struct wlr_scene_buffer *wave;
++static struct wl_event_source *wave_timer;
++static struct lab_data_buffer *splash_image;
++static struct lab_data_buffer *wave_sheet;
++static float wave_frame;
++static float wave_speed;
++static float wave_light = 1;
++static float wave_step;
++
++static int
++wave_tick(void *data)
++{
++	wave_light -= wave_step;
++	if (wave_light <= 0) {
++		wlr_scene_node_destroy(&wave->node);
++		wl_event_source_remove(wave_timer);
++		wave = NULL;
++		return 0;
++	}
++	if (wave_speed < 1) {
++		wave_speed += 1.0f / 30;
++	}
++	int frame = (int)wave_frame % 150;
++	struct wlr_fbox box = { frame % 10 * 300, frame / 10 * 40, 300, 40 };
++	wlr_scene_buffer_set_source_box(wave, &box);
++	wlr_scene_buffer_set_opacity(wave, wave_light);
++	wave_frame += wave_speed;
++	wl_event_source_timer_update(wave_timer, 20);
++	return 0;
++}
++
++static void
++wave_start(int x, int y)
++{
++	if (!wave_sheet) {
++		return;
++	}
++	wave = wlr_scene_buffer_create(&server.scene->tree, &wave_sheet->base);
++	wlr_buffer_drop(&wave_sheet->base);
++	wlr_scene_buffer_set_dest_size(wave, 300, 40);
++	wlr_scene_node_set_position(&wave->node, x, y);
++	wave_timer = wl_event_loop_add_timer(server.wl_event_loop, wave_tick, NULL);
++	wave_tick(NULL);
++}
++
++void
++splash_prepare(void)
++{
++	splash_image = img_png_load(getenv("LABWC_SPLASH"));
++	wave_sheet = img_png_load(getenv("LABWC_SPLASH_WAVE"));
++	char *ready = getenv("LABWC_SPLASH_READY");
++	char *frame = getenv("LABWC_SPLASH_FRAME");
++	if (!ready || !frame) {
++		return;
++	}
++	struct wlr_backend *backend = wlr_headless_backend_create(server.wl_event_loop);
++	struct wlr_renderer *renderer = wlr_renderer_autocreate(backend);
++	if (renderer) {
++		wlr_renderer_destroy(renderer);
++	}
++	wlr_backend_destroy(backend);
++	g_file_set_contents(ready, "", 0, NULL);
++	char *text = NULL;
++	for (int i = 0; i < 300; i++) {
++		if (g_file_get_contents(frame, &text, NULL, NULL)) {
++			wave_frame = atoi(text);
++			break;
++		}
++		g_usleep(10000);
++	}
++	g_free(text);
++}
++
++void
++splash_finish(void)
++{
++	if (!server.splash) {
++		return;
++	}
++	wlr_scene_node_destroy(&server.splash->node);
++	server.splash = NULL;
++	if (wave) {
++		wlr_scene_node_raise_to_top(&wave->node);
++		wave_step = 1.0f / 20;
++	}
++}
++
+ static void
+ configure_new_output(struct output *output)
+ {
+@@ -551,6 +643,20 @@
+ 	add_output_to_layout(output);
+ 	server.pending_output_layout_change--;
+ 
++	struct lab_data_buffer *splash = splash_image;
++	splash_image = NULL;
++	if (splash) {
++		struct wlr_output_mode *mode = output->pending.mode;
++		int w = splash->logical_width;
++		int h = splash->logical_height;
++		server.splash = wlr_scene_buffer_create(&server.scene->tree, &splash->base);
++		wlr_buffer_drop(&splash->base);
++		wlr_scene_node_set_position(&server.splash->node,
++			mode ? (mode->width - w) / 2 : 0, mode ? (mode->height - h) / 2 : 0);
++		wlr_scene_node_lower_to_bottom(&server.splash->node);
++		wave_start(server.splash->node.x + 250, server.splash->node.y + 352);
++	}
++
+ 	/*
+ 	 * Force the initial modeset commit to actually happen.
+ 	 *
+--- a/src/server.c
++++ b/src/server.c
+@@ -519,6 +519,7 @@
+ 	 * backend based on the current environment, such as opening an x11
+ 	 * window if an x11 server is running.
+ 	 */
++	splash_prepare();
+ 	server.backend = wlr_backend_autocreate(
+ 		server.wl_event_loop, &server.session);
+ 	if (!server.backend) {
+--- a/src/view-impl-common.c
++++ b/src/view-impl-common.c
+@@ -11,6 +11,8 @@
+ {
+ 	view_update_visibility(view);
+ 
++	splash_finish();
++
+ 	/* Leave minimized, if minimized before map */
+ 	if (!view->minimized) {
+ 		desktop_focus_view(view, /* raise */ true);

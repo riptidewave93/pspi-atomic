@@ -1,0 +1,8 @@
+[Unit]
+Description=Wait for labwc to ask for the display
+
+[Path]
+PathExists=/run/pspi/labwc-ready
+
+[Install]
+WantedBy=graphical.target

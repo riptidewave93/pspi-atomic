@@ -1,0 +1,89 @@
+name: Main
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  kernel:
+    uses: ./.github/workflows/kernel.yml
+
+  image:
+    needs: kernel
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      ref: ${{ steps.push.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache && df -h /
+      - uses: actions/download-artifact@v8
+        with:
+          name: kernel-rpm
+          path: out/rpms
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/pspi-atomic" >> "$GITHUB_OUTPUT"
+      - run: make image IMAGE="${{ steps.name.outputs.image }}:main" IMAGE_FLAGS="--label org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+        run: |
+          version=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$IMAGE:main")
+          tag=main-${version%%.*}-${version##*.}
+          docker tag "$IMAGE:main" "$IMAGE:$tag"
+          docker push "$IMAGE:$tag"
+          docker push "$IMAGE:main"
+          echo "ref=$IMAGE:$tag" >> "$GITHUB_OUTPUT"
+
+  disk:
+    needs: image
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache && df -h /
+      - run: sudo apt-get update && sudo apt-get install -y mtools
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - env:
+          REF: ${{ needs.image.outputs.ref }}
+        run: |
+          docker pull "$REF"
+          docker tag "$REF" "${REF%:*}:main"
+          mkdir -p out
+          make disk IMAGE="${REF%:*}:main"
+          rm -f out/image.tar
+          tar --sparse -cf - -C out/disk pspi-atomic.img | xz -T0 > "out/disk/pspi-atomic-${REF##*:}.img.tar.xz"
+          rm out/disk/pspi-atomic.img
+          df -h /
+      - uses: actions/upload-artifact@v7
+        with:
+          path: out/disk/*.img.tar.xz
+          archive: false
+          retention-days: 30
+          if-no-files-found: error

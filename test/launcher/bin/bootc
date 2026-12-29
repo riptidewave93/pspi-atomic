@@ -1,0 +1,55 @@
+#!/bin/bash
+# Fake bootc 1.17.1 for the launcher tests: status --json, upgrade and upgrade --check with their real messages and progress events.
+# State under $PSPI_ROOT: booted, remote, staged and rollback hold versions, a higher version is newer. BOOTC_FAIL is the error upgrade ends with.
+# BOOTC_DELAY is the time each step takes.
+echo "bootc $*" >> "$PSPI_ROOT/log"
+image() {
+    v=$(cat "$PSPI_ROOT/$1" 2> /dev/null)
+    if [ -z "$v" ]; then
+        echo null
+        return
+    fi
+    printf '{"image":{"image":{"image":"ghcr.io/example/pspi-atomic:stable","transport":"registry"},"version":"%s","timestamp":"%s-%s-%sT00:00:00Z","imageDigest":"sha256:%s","architecture":"arm64"},"cachedUpdate":null,"incompatible":false,"pinned":false,"softRebootCapable":false,"downloadOnly":false,"store":"ostreeContainer"}' \
+        "$v" "${v:0:4}" "${v:4:2}" "${v:6:2}" "$v"
+}
+if [ "$*" = "status --json" ]; then
+    printf '{"apiVersion":"org.containers.bootc/v1","kind":"BootcHost","metadata":{"name":"host"},"spec":{"bootOrder":"default","image":null},"status":{"booted":%s,"readOnly":false,"rollback":%s,"rollbackQueued":false,"staged":%s,"type":"bootcHost","usrOverlay":null}}' \
+        "$(image booted)" "$(image rollback)" "$(image staged)"
+    exit 0
+fi
+sleep "${BOOTC_DELAY:-0.1}"
+if [ -n "$BOOTC_FAIL" ]; then
+    echo "error: $BOOTC_FAIL" >&2
+    exit 1
+fi
+remote=$(cat "$PSPI_ROOT/remote")
+if [ "$*" = "upgrade --check" ]; then
+    if [ "$remote" = "$(cat "$PSPI_ROOT/pulled" 2> /dev/null)" ]; then
+        echo "No changes in: docker://ghcr.io/example/pspi-atomic:stable"
+        exit 0
+    fi
+    echo "Update available for: docker://ghcr.io/example/pspi-atomic:stable"
+    exit 0
+fi
+if [ "$*" != "upgrade --quiet --progress-fd 3" ]; then
+    echo "UNHANDLED bootc $*" >> "$PSPI_ROOT/log"
+    exit 2
+fi
+if [ "$remote" = "$(cat "$PSPI_ROOT/staged" 2> /dev/null)" ]; then
+    echo "Staged update present, not changed"
+    exit 0
+fi
+if [ "$remote" = "$(cat "$PSPI_ROOT/booted")" ]; then
+    echo "No update available."
+    exit 0
+fi
+echo '{"type":"Start","version":"0.1.0"}' >&3
+for mb in 0 62 124 186 248 310; do
+    printf '{"type":"ProgressBytes","task":"pulling","description":"Pulling Image: sha256:0","id":"sha256:0","bytesCached":0,"bytes":%d,"bytesTotal":310000000,"stepsCached":0,"steps":0,"stepsTotal":9,"subtasks":[]}\n' "${mb}000000" >&3
+    sleep "${BOOTC_DELAY:-0.1}"
+done
+echo '{"type":"ProgressSteps","task":"importing","description":"Importing Image","id":"sha256:0","stepsCached":0,"steps":0,"stepsTotal":1,"subtasks":[]}' >&3
+echo '{"type":"ProgressSteps","task":"staging","description":"Deploying Image","id":"sha256:0","stepsCached":0,"steps":0,"stepsTotal":3,"subtasks":[]}' >&3
+sleep "${BOOTC_DELAY:-0.1}"
+echo "$remote" > "$PSPI_ROOT/staged"
+echo "Queued for next boot: docker://ghcr.io/example/pspi-atomic:stable"

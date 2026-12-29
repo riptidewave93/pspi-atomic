@@ -1,0 +1,30 @@
+ARG FEDORA=45
+
+FROM --platform=$BUILDPLATFORM registry.fedoraproject.org/fedora:${FEDORA} AS build
+ARG FEDORA
+RUN dnf -y install --setopt=install_weak_deps=False clang lld llvm cmake ninja-build pkgconf xz && dnf clean all
+RUN dnf -y install --installroot=/sysroot --forcearch=aarch64 --releasever=${FEDORA} --use-host-config \
+        --setopt=install_weak_deps=False --setopt=tsflags=noscripts filesystem \
+    && dnf -y install --installroot=/sysroot --forcearch=aarch64 --releasever=${FEDORA} --use-host-config \
+        --setopt=install_weak_deps=False --setopt=tsflags=noscripts \
+        gcc-c++ SDL3-devel SDL3_ttf-devel 'pkgconfig(glesv2)' 'pkgconfig(egl)' 'pkgconfig(wayland-client)' \
+        libpng-devel zlib-ng-compat-devel fontconfig-devel fribidi-devel libcurl-devel \
+    && dnf --installroot=/sysroot clean all
+ARG PPSSPP_VERSION=2.0.2
+ARG PPSSPP_SHA256=e3d26045861453796908c3319fef7e2ffd55ebe8af269b8dfc903f1206849462
+RUN curl -sSfLo /ppsspp.tar.xz "https://github.com/hrydgard/ppsspp/releases/download/v${PPSSPP_VERSION}/ppsspp-${PPSSPP_VERSION}.tar.xz" \
+    && echo "${PPSSPP_SHA256}  /ppsspp.tar.xz" | sha256sum -c \
+    && tar xf /ppsspp.tar.xz -C / && mv "/ppsspp-${PPSSPP_VERSION}" /ppsspp && rm /ppsspp.tar.xz
+RUN PKG_CONFIG_SYSROOT_DIR=/sysroot PKG_CONFIG_LIBDIR=/sysroot/usr/lib64/pkgconfig:/sysroot/usr/share/pkgconfig \
+    cmake -S /ppsspp -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_SYSROOT=/sysroot -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
+        -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_LINKER_TYPE=LLD \
+        -DCMAKE_C_COMPILER_TARGET=aarch64-redhat-linux -DCMAKE_CXX_COMPILER_TARGET=aarch64-redhat-linux \
+        -DUSING_GLES2=ON -DPPSSPP_NO_X11=ON -DUSING_X11_VULKAN=OFF -DCMAKE_DISABLE_FIND_PACKAGE_X11=ON -DUSE_DISCORD=OFF -DHEADLESS=OFF \
+    && cmake --build /build \
+    && DESTDIR=/out cmake --install /build --strip
+RUN mkdir -p /out/usr/share/licenses/ppsspp && cd /ppsspp \
+    && find . -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -name FTL.TXT \) ! -name '*.c' ! -name '*.py' ! -name '*.cfg' -exec cp --parents -t /out/usr/share/licenses/ppsspp {} +
+
+FROM scratch
+COPY --from=build /out/ /

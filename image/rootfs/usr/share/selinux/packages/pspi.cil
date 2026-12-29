@@ -1,0 +1,2 @@
+(allow bootupd_t removable_device_t (blk_file (getattr)))
+(allow init_t kernel_t (netlink_kobject_uevent_socket (getattr)))

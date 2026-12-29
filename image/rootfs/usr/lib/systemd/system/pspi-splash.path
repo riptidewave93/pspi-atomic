@@ -1,0 +1,8 @@
+[Unit]
+Description=Wait for the first launcher frame
+
+[Path]
+PathExists=/run/pspi/launcher-up
+
+[Install]
+WantedBy=graphical.target

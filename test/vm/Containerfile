@@ -1,0 +1,5 @@
+FROM --platform=$BUILDPLATFORM registry.fedoraproject.org/fedora:45
+RUN dnf -y install --setopt=install_weak_deps=False qemu-system-x86-core qemu-ui-gtk qemu-audio-pipewire \
+        e2fsprogs util-linux socat policycoreutils \
+        google-noto-sans-fonts adwaita-icon-theme \
+    && dnf clean all

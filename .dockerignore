@@ -1,0 +1,8 @@
+launcher/target
+out/disk
+out/image.tar
+out/*.log
+launcher/.cargo
+launcher/shots
+osd/target
+osd/.cargo

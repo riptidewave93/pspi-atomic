@@ -1,0 +1,35 @@
+ARG FEDORA=45
+
+FROM --platform=$BUILDPLATFORM registry.fedoraproject.org/fedora:${FEDORA} AS build
+ARG FEDORA
+RUN dnf -y install --setopt=install_weak_deps=False clang lld llvm make git-core pkgconf which && dnf clean all
+RUN dnf -y install --installroot=/sysroot --forcearch=aarch64 --releasever=${FEDORA} --use-host-config \
+        --setopt=install_weak_deps=False --setopt=tsflags=noscripts filesystem \
+    && dnf -y install --installroot=/sysroot --forcearch=aarch64 --releasever=${FEDORA} --use-host-config \
+        --setopt=install_weak_deps=False --setopt=tsflags=noscripts \
+        gcc-c++ sdl12-compat-devel sdl2-compat-devel zlib-ng-compat-devel libpng-devel 'pkgconfig(glesv2)' 'pkgconfig(egl)' \
+    && dnf --installroot=/sysroot clean all
+ARG PCSX_VERSION=r26
+ARG PCSX_COMMIT=56fef013c5f06ee231ebefafb5897abd047a54ee
+RUN git clone -q --depth 1 --branch "${PCSX_VERSION}" --recurse-submodules --shallow-submodules https://github.com/notaz/pcsx_rearmed /pcsx \
+    && test "$(git -C /pcsx rev-parse HEAD)" = "${PCSX_COMMIT}"
+COPY menu-dpad.patch /
+RUN git -C /pcsx apply /menu-dpad.patch
+RUN printf '#!/bin/sh\nPKG_CONFIG_SYSROOT_DIR=/sysroot PKG_CONFIG_LIBDIR=/sysroot/usr/lib64/pkgconfig:/sysroot/usr/share/pkgconfig exec pkg-config sdl "$@"\n' > /usr/local/bin/sdl-config && chmod 755 /usr/local/bin/sdl-config
+RUN cd /pcsx && export CC="clang --target=aarch64-redhat-linux --sysroot=/sysroot -fuse-ld=lld" CXX="clang++ --target=aarch64-redhat-linux --sysroot=/sysroot -fuse-ld=lld" \
+    && SDL_CONFIG=/usr/local/bin/sdl-config ./configure --platform=generic \
+    && make -j"$(nproc)" AR=llvm-ar \
+    && install -D -s --strip-program=llvm-strip pcsx /out/usr/bin/pcsx
+ARG SDL12_COMMIT=a8d5668c8eacb7a6a944e43c73cf76fb4292a9d5
+RUN git init -q /sdl12 \
+    && git -C /sdl12 fetch -q --depth 1 https://github.com/libsdl-org/sdl12-compat "${SDL12_COMMIT}" \
+    && git -C /sdl12 checkout -q FETCH_HEAD \
+    && mkdir -p /out/usr/lib64/pspi \
+    && clang --target=aarch64-redhat-linux --sysroot=/sysroot -fuse-ld=lld -O2 -D_REENTRANT -shared -fPIC -I/sysroot/usr/include/SDL2 \
+        -Wl,-soname,libSDL-1.2.so.0 -Wl,-s -o /out/usr/lib64/pspi/libSDL-1.2.so.0 /sdl12/src/SDL12_compat.c -ldl -lm
+RUN mkdir -p /out/usr/share/licenses/pcsx && cd /pcsx \
+    && find . -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' \) ! -name '*.c' ! -name '*.py' ! -name '*.cfg' -exec cp --parents -t /out/usr/share/licenses/pcsx {} + \
+    && install -D -m 644 /sdl12/LICENSE.txt /out/usr/share/licenses/pcsx/sdl12-compat/LICENSE.txt
+
+FROM scratch
+COPY --from=build /out/ /

@@ -1,0 +1,13 @@
+[Unit]
+Description=Bring the PSPi boot partition up to date
+ConditionPathExists=/usr/lib/pspi/esp/config.txt
+After=bootloader-update.service
+
+[Service]
+Type=oneshot
+ExecCondition=/bin/sh -c 'systemctl is-active --quiet pspi-session.service && [ "$$(systemctl show -P NRestarts pspi-session.service)" = 0 ]'
+ExecStart=/usr/libexec/pspi/esp-sync
+RuntimeDirectory=pspi-esp
+StateDirectory=pspi-esp
+Nice=10
+IOSchedulingClass=idle

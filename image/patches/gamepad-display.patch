@@ -1,0 +1,178 @@
+--- a/rpi/gamepad/gamepad.c
++++ b/rpi/gamepad/gamepad.c
+@@ -27,6 +27,9 @@
+ #define I2C_DEVICE_ADDRESS 0x10
+ #define BRIGHTNESS_FILE "/var/lib/pspi-gamepad/brightness"
+ #define OSD_FIFO "/run/user/1000/pspi-osd"
++#define DIM_FILE "/var/lib/pspi-gamepad/dim"
++#define CONTROL_FIFO "/run/pspi-gamepad/control"
++#define OFF_FILE "/run/pspi-gamepad/off"
+ 
+ // Append one input_event to an array and advance the count.
+ #define EMIT(ev, cnt, t, c, v) \
+@@ -50,6 +53,10 @@ do { (ev)[(cnt)].type = (t); (ev)[(cnt)].code = (c); \
+     uint8_t osd_level;
+     int speaker = -1;
+     time_t osd_quiet_until;
++    uint8_t saved_level = 255;
++    int control_fd = -1;
++    enum { SCREEN_ON, SCREEN_OFF, SCREEN_ARMED, SCREEN_WAKING };
++    int screen = SCREEN_ON;
+     #define DATASIZE 11
+ 
+     // Firmware identity probed at startup via CMD_VERSION.
+@@ -828,11 +835,6 @@ void update_mouse_events(int uinput_fd) {
+                     brightness = current_controller_data.status_flags.bits.brightness + 1;
+                     write_i2c_command(i2c_fd, CMD_BRIGHTNESS, 1);
+                     is_dim = true;
+-                    FILE *f = fopen(BRIGHTNESS_FILE, "w");
+-                    if (f) {
+-                        fprintf(f, "%u\n", brightness);
+-                        fclose(f);
+-                    }
+                 }
+             } else {
+                 is_idle = false;
+@@ -842,7 +844,6 @@ void update_mouse_events(int uinput_fd) {
+                         write_i2c_command(i2c_fd, CMD_BRIGHTNESS, brightness);
+                     }
+                     is_dim = false;
+-                    unlink(BRIGHTNESS_FILE);
+                     osd_quiet_until = current_time + 2;
+                 }
+ 
+@@ -1063,9 +1064,22 @@ void update_mouse_events(int uinput_fd) {
+             if (f) {
+                 if (fscanf(f, "%hhu", &brightness) == 1 && brightness >= 1 && brightness <= 8) {
+                     write_i2c_command(controller_board_fd, CMD_BRIGHTNESS, brightness);
++                    saved_level = brightness - 1;
+                 }
+                 fclose(f);
+-                unlink(BRIGHTNESS_FILE);
++            }
++            f = fopen(DIM_FILE, "r");
++            if (f) {
++                unsigned int seconds;
++                if (fscanf(f, "%u", &seconds) == 1 && seconds <= 3600) {
++                    dimming_timeout = seconds;
++                }
++                fclose(f);
++            }
++            mkfifo(CONTROL_FIFO, 0600);
++            control_fd = open(CONTROL_FIFO, O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
++            if (control_fd < 0 || fchown(control_fd, 1000, 1000) < 0) {
++                perror("Could not set up " CONTROL_FIFO);
+             }
+             signal(SIGTERM, request_stop);
+             signal(SIGINT, request_stop);
+@@ -1098,11 +1112,70 @@ void update_mouse_events(int uinput_fd) {
+ 
+                 wifi_tick();
+ 
+-                if (dimming_timeout) {
++                uint8_t level = current_controller_data.status_flags.bits.brightness;
++                bool held = current_controller_data.buttons.raw != 0;
++                bool wake = screen == SCREEN_ARMED && (held || level != 0);
++                char commands[64];
++                ssize_t length = read(control_fd, commands, sizeof(commands) - 1);
++                commands[length > 0 ? length : 0] = 0;
++                for (char *line = strtok(commands, "\n"); line; line = strtok(NULL, "\n")) {
++                    unsigned int value = 0;
++                    char extra;
++                    bool set_level = sscanf(line, "bright %u%c", &value, &extra) == 1 && value >= 1 && value <= 8;
++                    bool set_dim = sscanf(line, "dim %u%c", &value, &extra) == 1 && value <= 3600;
++                    bool turn_off = strcmp(line, "off") == 0 && screen == SCREEN_ON;
++                    if (strcmp(line, "wake") == 0) {
++                        wake = true;
++                        is_idle = false;
++                    }
++                    if (set_level) {
++                        brightness = value;
++                    }
++                    if (set_level && !is_dim) {
++                        write_i2c_command(controller_board_fd, CMD_BRIGHTNESS, value);
++                    }
++                    if (set_dim && value != dimming_timeout) {
++                        dimming_timeout = value;
++                        is_idle = false;
++                        FILE *f = fopen(DIM_FILE, "w");
++                        if (f) {
++                            fprintf(f, "%u\n", value);
++                            fclose(f);
++                        }
++                    }
++                    if (turn_off && !is_dim) {
++                        brightness = level + 1;
++                    }
++                    if (turn_off) {
++                        is_dim = true;
++                        screen = SCREEN_OFF;
++                        close(open(OFF_FILE, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644));
++                    }
++                }
++
++                if (wake && screen != SCREEN_ON) {
++                    screen = SCREEN_WAKING;
++                    unlink(OFF_FILE);
++                }
++                uint8_t wanted = screen == SCREEN_WAKING ? brightness : 1;
++                bool settled = level == wanted - 1;
++                if (screen != SCREEN_ON && !settled) {
++                    write_i2c_command(controller_board_fd, CMD_BRIGHTNESS, wanted);
++                }
++                if (screen == SCREEN_OFF && settled && !held) {
++                    screen = SCREEN_ARMED;
++                }
++                if (screen == SCREEN_WAKING && settled && !held) {
++                    screen = SCREEN_ON;
++                    is_dim = false;
++                    is_idle = false;
++                    osd_quiet_until = monotonic_seconds() + 2;
++                }
++
++                if (screen == SCREEN_ON && (dimming_timeout || is_dim)) {
+                     check_idle_state(controller_board_fd);
+                 }
+ 
+-                uint8_t level = current_controller_data.status_flags.bits.brightness;
+                 bool pressed = level != osd_level && !is_dim && monotonic_seconds() >= osd_quiet_until;
+                 osd_level = level;
+                 if (pressed) {
+@@ -1115,6 +1188,16 @@ void update_mouse_events(int uinput_fd) {
+                     close(osd);
+                 }
+ 
++                bool changed = level != saved_level && !is_dim && monotonic_seconds() >= osd_quiet_until;
++                if (changed) {
++                    saved_level = level;
++                    FILE *f = fopen(BRIGHTNESS_FILE, "w");
++                    if (f) {
++                        fprintf(f, "%u\n", level + 1);
++                        fclose(f);
++                    }
++                }
++
+                 int unplugged = current_controller_data.status_flags.bits.headphones;
+                 bool switched = speaker != -1 && unplugged != speaker;
+                 speaker = unplugged;
+@@ -1128,6 +1211,12 @@ void update_mouse_events(int uinput_fd) {
+                     close(osd);
+                 }
+ 
++                if (screen != SCREEN_ON) {
++                    current_controller_data.buttons.raw = 0;
++                    current_controller_data.left_stick_x = AXIS_CENTER;
++                    current_controller_data.left_stick_y = AXIS_CENTER;
++                }
++
+                 switch (input_type) {
+                     case INPUT_GAMEPAD:
+                         if (previous_controller_state.buttons.raw != current_controller_data.buttons.raw ||
+@@ -1155,7 +1244,6 @@ void update_mouse_events(int uinput_fd) {
+ 
+             if (is_dim) {
+                 write_i2c_command(controller_board_fd, CMD_BRIGHTNESS, brightness);
+-                unlink(BRIGHTNESS_FILE);
+             }
+             cleanup_resources();
+             return 0;

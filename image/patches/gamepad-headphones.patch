@@ -1,0 +1,30 @@
+--- a/rpi/gamepad/gamepad.c
++++ b/rpi/gamepad/gamepad.c
+@@ -48,6 +48,7 @@
+     time_t time_at_last_change;
+     uint8_t brightness;
+     uint8_t osd_level;
++    int speaker = -1;
+     time_t osd_quiet_until;
+     #define DATASIZE 11
+ 
+@@ -1113,6 +1114,19 @@
+                     }
+                     close(osd);
+                 }
++
++                int unplugged = current_controller_data.status_flags.bits.headphones;
++                bool switched = speaker != -1 && unplugged != speaker;
++                speaker = unplugged;
++                if (switched) {
++                    int osd = open(OSD_FIFO, O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
++                    struct stat st = {0};
++                    fstat(osd, &st);
++                    if (S_ISFIFO(st.st_mode)) {
++                        dprintf(osd, "output\n");
++                    }
++                    close(osd);
++                }
+ 
+                 switch (input_type) {
+                     case INPUT_GAMEPAD:

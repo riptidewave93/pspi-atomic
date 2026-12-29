@@ -1,0 +1,8 @@
+[Unit]
+Description=Bring the PSPi boot partition up to date once the system has started
+
+[Timer]
+OnBootSec=90
+
+[Install]
+WantedBy=timers.target

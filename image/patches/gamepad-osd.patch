@@ -1,0 +1,62 @@
+--- a/rpi/gamepad/gamepad.c
++++ b/rpi/gamepad/gamepad.c
+@@ -19,12 +19,14 @@
+ #include <sys/socket.h>
+ #include <errno.h>
+ #include <signal.h>
++#include <sys/stat.h>
+ 
+ #define DEFAULT_POLLING_DELAY_MS 16000
+ #define FAST_POLLING_DELAY_MS 8000
+ #define DEFAULT_DIMMING_TIMEOUT_SEC 120
+ #define I2C_DEVICE_ADDRESS 0x10
+ #define BRIGHTNESS_FILE "/var/lib/pspi-gamepad/brightness"
++#define OSD_FIFO "/run/user/1000/pspi-osd"
+ 
+ // Append one input_event to an array and advance the count.
+ #define EMIT(ev, cnt, t, c, v) \
+@@ -45,6 +47,8 @@
+     uint32_t previous_status;
+     time_t time_at_last_change;
+     uint8_t brightness;
++    uint8_t osd_level;
++    time_t osd_quiet_until;
+     #define DATASIZE 11
+ 
+     // Firmware identity probed at startup via CMD_VERSION.
+@@ -838,6 +842,7 @@
+                     }
+                     is_dim = false;
+                     unlink(BRIGHTNESS_FILE);
++                    osd_quiet_until = current_time + 2;
+                 }
+ 
+                 previous_status = status;
+@@ -1063,6 +1068,7 @@
+             }
+             signal(SIGTERM, request_stop);
+             signal(SIGINT, request_stop);
++            osd_quiet_until = monotonic_seconds() + 2;
+             init_shared_memory();
+             wifi_init();
+             if (autocenter) {
+@@ -1095,6 +1101,19 @@
+                     check_idle_state(controller_board_fd);
+                 }
+ 
++                uint8_t level = current_controller_data.status_flags.bits.brightness;
++                bool pressed = level != osd_level && !is_dim && monotonic_seconds() >= osd_quiet_until;
++                osd_level = level;
++                if (pressed) {
++                    int osd = open(OSD_FIFO, O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
++                    struct stat st = {0};
++                    fstat(osd, &st);
++                    if (S_ISFIFO(st.st_mode)) {
++                        dprintf(osd, "bright %u\n", level + 1);
++                    }
++                    close(osd);
++                }
++
+                 switch (input_type) {
+                     case INPUT_GAMEPAD:
+                         if (previous_controller_state.buttons.raw != current_controller_data.buttons.raw ||

@@ -1,0 +1,191 @@
+ARG FEDORA=45
+
+FROM registry.fedoraproject.org/fedora:${FEDORA} AS pspi
+ARG PSPI_COMMIT
+RUN dnf -y install --setopt=install_weak_deps=False gcc git-core uboot-tools dtc && dnf clean all
+RUN git init -q /pspi \
+    && git -C /pspi fetch -q --depth 1 https://github.com/othermod/PSPi-Version-6 "${PSPI_COMMIT}" \
+    && git -C /pspi checkout -q FETCH_HEAD
+COPY image/patches/gamepad-rfkill.patch image/patches/gamepad-brightness.patch image/patches/gamepad-osd.patch image/patches/gamepad-headphones.patch image/patches/gamepad-display.patch image/uboot.txt image/overlays/pspi-usb.dts image/overlays/pspi-noeth.dts image/overlays/pspi-wifi.dts image/overlays/pspi-uboot-i2c.dts /tmp/
+RUN git -C /pspi apply /tmp/gamepad-rfkill.patch /tmp/gamepad-brightness.patch /tmp/gamepad-osd.patch /tmp/gamepad-headphones.patch /tmp/gamepad-display.patch
+RUN mkdir /out \
+    && gcc -O2 -o /out/gamepad /pspi/rpi/gamepad/gamepad.c -lrt \
+    && gcc -O2 -o /out/battery_monitor /pspi/rpi/battery/battery_monitor.c -lrt \
+    && dtc -@ -I dts -O dtb -o /out/pspi-usb.dtbo /tmp/pspi-usb.dts \
+    && dtc -@ -I dts -O dtb -o /out/pspi-noeth.dtbo /tmp/pspi-noeth.dts \
+    && dtc -@ -I dts -O dtb -o /out/pspi-wifi.dtbo /tmp/pspi-wifi.dts \
+    && dtc -@ -I dts -O dtb -o /out/pspi-uboot-i2c.dtbo /tmp/pspi-uboot-i2c.dts \
+    && sed 's/^dtoverlay=dwc2,dr_mode=host$/dtoverlay=pspi-usb/' /pspi/scripts/config/config.txt > /out/pspi.txt \
+    && test "$(grep -c '^dtoverlay=pspi-usb$' /out/pspi.txt)" = 2 \
+    && sed -i 's/\\e/\x1b/g' /tmp/uboot.txt \
+    && sed -e "s/^stdin=.*/stdin=serial/" -e "s/run lcdpins; //" -e "s| && fdt set /soc/serial@7e215040 status disabled||" /tmp/uboot.txt | mkenvimage -s 0x4000 -o /out/uboot-rig.env -
+
+FROM --platform=$BUILDPLATFORM registry.fedoraproject.org/fedora:${FEDORA} AS splash
+RUN dnf -y install --setopt=install_weak_deps=False librsvg2-tools ImageMagick rsms-inter-fonts && dnf clean all
+COPY image/splash/ /tmp/
+RUN mkdir /out \
+    && rsvg-convert -o /out/splash.png /tmp/splash.svg \
+    && awk -f /tmp/wave.awk > /tmp/wave.svg \
+    && rsvg-convert -b black -o /out/wave.png /tmp/wave.svg \
+    && magick /out/splash.png -type TrueColor BMP3:/out/logo.bmp \
+    && magick /out/splash.png \( -background none -fill '#6b7078' -font /usr/share/fonts/rsms-inter-fonts/Inter-Regular.ttf -pointsize 15 'label:Starting previous version…' \) \
+        -gravity center -geometry +0+190 -composite -type TrueColor BMP3:/out/splash-prev.bmp \
+    && for m in 'reboot Restarting…' 'poweroff Shutting down…'; do \
+        magick /out/splash.png \( -background none -fill '#6b7078' -font /usr/share/fonts/rsms-inter-fonts/Inter-Regular.ttf -pointsize 15 "label:${m#* }" \) \
+            -gravity center -geometry +0+190 -composite -alpha off -flip -define bmp:subtype=RGB565 bmp:- | tail -c 768000 | gzip -9n > "/out/${m%% *}.fb.gz" || exit 1; \
+    done
+
+FROM --platform=$BUILDPLATFORM registry.fedoraproject.org/fedora:${FEDORA} AS uboot
+RUN dnf -y install --setopt=install_weak_deps=False gcc gcc-aarch64-linux-gnu make bison flex bc diffutils perl-interpreter python3 xxd patch \
+        openssl3-devel openssl3-devel-engine && dnf clean all
+RUN curl -sSfLo /u-boot.tar.bz2 https://git.u-boot-project.org/u-boot/u-boot/-/archive/v2026.10/u-boot-v2026.10.tar.bz2 \
+    && echo "3f856da3cbbc93af51ff95fde18588a348b4a26723b01d9841e999d988481015  /u-boot.tar.bz2" | sha256sum -c \
+    && tar xf /u-boot.tar.bz2 -C / && mv /u-boot-v2026.10 /u-boot && rm /u-boot.tar.bz2
+COPY image/uboot.txt image/uboot/pspi.config image/uboot/pspi.patch /tmp/
+COPY --from=splash /out/logo.bmp /u-boot/drivers/video/u_boot_logo.bmp
+RUN cd /u-boot \
+    && patch -p1 < /tmp/pspi.patch \
+    && sed -i 's/\\e/\x1b/g' /tmp/uboot.txt \
+    && make -s CROSS_COMPILE=aarch64-linux-gnu- rpi_arm64_defconfig \
+    && cat /tmp/pspi.config >> .config \
+    && make -s CROSS_COMPILE=aarch64-linux-gnu- olddefconfig \
+    && make -s -j$(nproc) CROSS_COMPILE=aarch64-linux-gnu- u-boot.bin
+RUN mkdir /licenses && cd /u-boot && cp -r Licenses /licenses/ \
+    && find . -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' \) ! -name '*.c' ! -name '*.py' ! -name '*.cfg' -exec cp --parents -t /licenses {} +
+
+FROM registry.fedoraproject.org/fedora:${FEDORA} AS launcher
+ARG TARGETARCH
+RUN dnf -y install --setopt=install_weak_deps=False rust cargo gcc SDL2-devel && dnf clean all
+COPY launcher/ /src/
+ARG BUILD_COMMIT
+RUN --mount=type=cache,target=/root/.cargo/registry --mount=type=cache,id=launcher-target-$TARGETARCH,target=/src/target \
+    cd /src && cargo build --release --locked && cp target/release/pspi-launcher /pspi-launcher
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    cd /src && cargo vendor -q --locked /vendor > /dev/null && mkdir -p /licenses && cd /vendor \
+    && find . -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' \) ! -name '*.c' ! -name '*.py' ! -name '*.cfg' -exec cp --parents -t /licenses {} + \
+    && install -D -m 644 /src/assets/fonts/OFL.txt /licenses/noto-sans/OFL.txt
+
+FROM registry.fedoraproject.org/fedora:${FEDORA} AS osd
+ARG TARGETARCH
+RUN dnf -y install --setopt=install_weak_deps=False rust cargo gcc && dnf clean all
+COPY osd/ /src/
+RUN --mount=type=cache,target=/root/.cargo/registry --mount=type=cache,id=osd-target-$TARGETARCH,target=/src/target \
+    cd /src && cargo build --release --locked && cp target/release/pspi-osd /pspi-osd
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    cd /src && cargo vendor -q --locked /vendor > /dev/null && mkdir -p /licenses && cd /vendor \
+    && find . -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' \) ! -name '*.c' ! -name '*.py' ! -name '*.cfg' -exec cp --parents -t /licenses {} +
+
+FROM registry.fedoraproject.org/fedora:${FEDORA} AS labwc
+RUN dnf -y install --setopt=install_weak_deps=False dnf5-plugins meson gcc patch \
+    && dnf -y builddep --setopt=install_weak_deps=False labwc && dnf clean all
+RUN curl -sSfLo /labwc.tar.gz https://github.com/labwc/labwc/archive/refs/tags/0.20.2.tar.gz \
+    && echo "fae023b6fe022f7057556707a17cdb2d98e0138c5dffaedaa1dade975699f9e8  /labwc.tar.gz" | sha256sum -c \
+    && mkdir /labwc && tar xf /labwc.tar.gz -C /labwc --strip-components=1 && rm /labwc.tar.gz
+COPY image/patches/labwc-splash.patch image/patches/labwc-cursor.patch /tmp/
+RUN cd /labwc && patch -p1 < /tmp/labwc-splash.patch && patch -p1 < /tmp/labwc-cursor.patch \
+    && meson setup build --buildtype=release --prefix=/usr -Dxwayland=disabled -Dman-pages=disabled \
+    && ninja -C build && strip build/labwc
+
+FROM quay.io/fedora/fedora-bootc:${FEDORA} AS base
+ARG FEDORA
+RUN dnf -y install --setopt=install_weak_deps=False \
+        labwc pipewire wireplumber pipewire-alsa bluez NetworkManager-wifi wpa_supplicant wireless-regdb \
+        sdl2-compat mesa-dri-drivers mesa-libEGL libglvnd-gles plymouth-plugin-script plymouth-plugin-label plymouth-scripts rsms-inter-fonts sdl12-compat \
+    && dnf -y remove nfs-utils nfs-common-utils nfsv3-client-utils nfsv4-client-utils gssproxy rpcbind \
+    && dnf clean all \
+    && rm -rf /var/lib/dnf /var/cache/libdnf5 /var/cache/ldconfig /var/log/dnf5.log /run/dnf /var/cache/libX11 /var/lib/geoclue /var/lib/bluetooth
+RUN dnf -y install --setopt=install_weak_deps=False firefox google-noto-sans-cjk-vf-fonts google-noto-sans-arabic-vf-fonts \
+        google-noto-sans-hebrew-vf-fonts google-noto-sans-devanagari-vf-fonts google-noto-sans-thai-vf-fonts google-noto-serif-vf-fonts google-noto-color-emoji-fonts \
+    && dnf clean all \
+    && rm -rf /var/lib/dnf /var/cache/libdnf5 /var/cache/ldconfig /var/log/dnf5.log /run/dnf
+RUN dnf -y install --setopt=install_weak_deps=False mpv \
+        https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${FEDORA}.noarch.rpm \
+    && dnf -y install --setopt=install_weak_deps=False libavcodec-freeworld \
+    && dnf -y remove rpmfusion-free-release \
+    && dnf clean all \
+    && rm -rf /var/lib/dnf /var/cache/libdnf5 /var/cache/ldconfig /var/log/dnf5.log /run/dnf
+COPY --from=launcher /pspi-launcher /usr/bin/pspi-launcher
+COPY --from=osd /pspi-osd /usr/bin/pspi-osd
+COPY --from=labwc /labwc/build/labwc /usr/bin/labwc
+COPY image/rootfs/ /
+COPY LICENSE /usr/share/licenses/pspi-atomic/
+COPY --from=launcher /licenses/ /usr/share/licenses/pspi-launcher/
+COPY --from=osd /licenses/ /usr/share/licenses/pspi-osd/
+COPY --from=splash /out/splash.png /out/wave.png /usr/share/plymouth/themes/pspi/
+COPY --from=splash /out/reboot.fb.gz /out/poweroff.fb.gz /usr/share/pspi/
+RUN echo 'pspi:*:1000:1000:PSPi:/var/home/pspi:/bin/bash' >> /usr/lib/passwd \
+    && echo 'pspi:x:1000:' >> /usr/lib/group \
+    && sed -i -E 's/^((video|audio|input|render):[^:]*:[^:]*:)$/\1pspi/' /usr/lib/group
+RUN systemctl enable pspi-data-setup.service var-mnt-data.mount pspi-session.service pspi-splash.path pspi-handoff.path pspi-country-zone.path crash-save.path pspi-reset-apply.service \
+    && systemctl disable sshd.service \
+    && for u in NetworkManager wpa_supplicant bluetooth dbus-broker polkit systemd-journald systemd-logind systemd-udevd systemd-resolved systemd-fsck@ user@; do \
+        mkdir -p /usr/lib/systemd/system/$u.service.d \
+        && ln -s ../pspi-.service.d/50-crash.conf /usr/lib/systemd/system/$u.service.d/ || exit 1; done \
+    && sed -i 's/^systemd-journal:.*:$/&pspi/' /usr/lib/group \
+    && systemctl --global add-wants default.target pipewire.service \
+    && systemctl mask systemd-rfkill.service systemd-rfkill.socket bootc-fetch-apply-updates.timer rpm-ostree-countme.timer \
+    && systemctl set-default graphical.target \
+    && plymouth-set-default-theme pspi \
+    && semodule -i /usr/share/selinux/packages/pspi.cil
+
+FROM base AS vm
+RUN dnf -y install --setopt=install_weak_deps=False hostapd dnsmasq \
+        kernel-modules-internal-$(rpm -q --qf '%{VERSION}-%{RELEASE}' kernel) \
+    && dnf clean all \
+    && rm -rf /var/lib/dnf /var/cache/libdnf5 /var/cache/ldconfig /var/log/dnf5.log /run/dnf
+COPY test/vm/rootfs/ /
+RUN rm /usr/lib/modules-load.d/pspi.conf \
+    && systemd-hwdb update \
+    && systemctl enable pspi-vm-ap.service \
+    && systemctl mask bootloader-update.service
+ARG IMAGE_VERSION=dev
+LABEL org.opencontainers.image.version=${IMAGE_VERSION}
+RUN echo "IMAGE_VERSION=${IMAGE_VERSION}" >> /usr/lib/os-release
+RUN bootc container lint
+
+FROM base
+COPY out/rpms/ /tmp/rpms/
+RUN rpm -e --nodeps $(rpm -qa --qf '%{NAME}\n' | grep -E '^kernel(-core|-modules.*)?$') \
+    && rm -rf /usr/lib/modules/* \
+    && dnf -y install --setopt=install_weak_deps=False /tmp/rpms/kernel-pspi-*.aarch64.rpm \
+        bcm2711-firmware bcm2712-firmware bcm283x-firmware SDL3_ttf mesa-vulkan-drivers \
+    && dnf clean all \
+    && rm -rf /tmp/rpms /var/lib/dnf /var/cache/libdnf5 /var/cache/ldconfig /var/log/dnf5.log /run/dnf
+RUN kver=$(ls /usr/lib/modules) \
+    && depmod -a "$kver" \
+    && dracut --no-hostonly --reproducible --force "/usr/lib/modules/$kver/initramfs.img" "$kver"
+
+COPY image/esp/ /usr/lib/pspi/esp/
+COPY --from=pspi /out/pspi.txt /usr/lib/pspi/esp/
+COPY --from=uboot /u-boot/u-boot.bin /usr/lib/pspi/esp/pspi/rpi-u-boot.bin
+RUN cp /boot/efi/start4*.elf /boot/efi/fixup4*.dat /usr/lib/pspi/esp/ \
+    && cp -a /usr/lib/pspi/dtb/. /usr/lib/pspi/esp/pspi/ \
+    && rm -rf /boot/efi
+COPY --from=pspi /out/pspi-usb.dtbo /out/pspi-noeth.dtbo /out/pspi-wifi.dtbo /out/pspi-uboot-i2c.dtbo /usr/lib/pspi/esp/pspi/overlays/
+COPY --from=splash /out/splash-prev.bmp /usr/lib/pspi/esp/pspi/
+
+COPY --from=pspi /out/uboot-rig.env /usr/lib/pspi/
+COPY --from=pspi /out/gamepad /out/battery_monitor /usr/libexec/pspi/
+COPY --from=uboot /licenses/ /usr/share/licenses/u-boot-pspi/
+COPY out/ppsspp/usr/share/licenses/ out/mgba/usr/share/licenses/ out/pcsx/usr/share/licenses/ /usr/share/licenses/
+COPY --chmod=755 out/ppsspp/usr/bin/PPSSPPSDL /usr/bin/
+COPY out/ppsspp/usr/share/ppsspp/ /usr/share/ppsspp/
+COPY --chmod=755 out/mgba/usr/bin/mgba out/pcsx/usr/bin/pcsx /usr/bin/
+COPY --chmod=755 out/pcsx/usr/lib64/pspi/libSDL-1.2.so.0 /usr/lib64/pspi/
+RUN systemctl enable pspi-gamepad.service pspi-battery.service pspi-esp-sync.timer
+RUN mkdir -p /usr/lib/firmware/updates/brcm \
+    && curl -fsSL -o /usr/lib/firmware/updates/brcm/brcmfmac43455-sdio.clm_blob \
+       https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/c91cd2804cf7463aab913e7247c176049f16bbd6/debian/config/brcm80211/cypress/cyfmac43455-sdio.clm_blob \
+    && echo "9823842cae9fb9a5dd1e5fb31f595516ec7deee341354bef30bb3026eee29cc1  /usr/lib/firmware/updates/brcm/brcmfmac43455-sdio.clm_blob" | sha256sum -c \
+    && curl -fsSL -o /usr/lib/firmware/updates/brcm/brcmfmac43455-sdio.bin \
+       https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/ebc0604ca8fdb9be70de35de546a665c4b150788/debian/added-firmware/cypress/cyfmac43455-sdio-standard.bin \
+    && echo "d608f866582519c0a28d86db43040f4f1b98dd1d153e72e9752586546b4a36c3  /usr/lib/firmware/updates/brcm/brcmfmac43455-sdio.bin" | sha256sum -c \
+    && curl -fsSL -o /usr/lib/firmware/updates/brcm/BCM4345C0.hcd \
+       https://raw.githubusercontent.com/RPi-Distro/bluez-firmware/924fde7d1f0613d796e4512ac44ac33e4b91c4e3/debian/firmware/broadcom/BCM4345C0.hcd \
+    && echo "51c45e77ddad91a19e96dc8fb75295b2087c279940df2634b23baf71b6dea42c  /usr/lib/firmware/updates/brcm/BCM4345C0.hcd" | sha256sum -c
+
+ARG IMAGE_VERSION=dev
+LABEL org.opencontainers.image.version=${IMAGE_VERSION}
+RUN echo "IMAGE_VERSION=${IMAGE_VERSION}" >> /usr/lib/os-release
+
+RUN bootc container lint

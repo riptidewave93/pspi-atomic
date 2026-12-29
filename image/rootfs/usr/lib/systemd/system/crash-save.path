@@ -1,0 +1,10 @@
+[Unit]
+Description=Wait for crash reports
+Requisite=var-mnt-data.mount
+After=var-mnt-data.mount
+
+[Path]
+PathExistsGlob=/var/lib/pspi-crash/crash-*.txt
+
+[Install]
+WantedBy=var-mnt-data.mount

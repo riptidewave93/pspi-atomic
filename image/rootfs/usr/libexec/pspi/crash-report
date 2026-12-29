@@ -1,0 +1,90 @@
+#!/bin/bash
+set -uo pipefail
+
+state=/var/lib/pspi-crash
+noise='/audit: type=1400/!{/audit: type=/d}'
+dumped=MESSAGE_ID=fc2e22bc6ee647b6b90729ab34a250b1
+owner='.COREDUMP_USER_UNIT // (if .COREDUMP_SESSION and .COREDUMP_UID == "1000" then "pspi-session.service" else .COREDUMP_UNIT end) // ""'
+version=$(sed -n 's/^IMAGE_VERSION=//p' /usr/lib/os-release)
+
+log() {
+    journalctl -b -q --no-pager -o short-monotonic --no-hostname -T sudo -T su -T sshd -T sshd-session -T audit "$@"
+}
+
+report() {
+    name=${name//[^A-Za-z0-9@._-]/_}
+    seen=$state/seen/$version-$name-$result
+    age=$(($(date +%s) - $(stat -c %Y "$seen" 2> /dev/null || echo 0)))
+    if [ "$age" -ge 0 ] && [ "$age" -lt 86400 ]; then
+        return
+    fi
+    lines=("$scope=$unit")
+    if [ "$unit" = pspi-session.service ]; then
+        lines=("UNIT=$unit" + "_SYSTEMD_UNIT=$unit" + _TRANSPORT=stdout _UID=1000)
+    fi
+    {
+        echo "PSPi Atomic crash report"
+        echo
+        echo "Crashed:   $name"
+        echo "Result:    ${result:-unknown}, $count since this boot"
+        echo "Unit:      ${unit:-none}"
+        echo "Image:     $version"
+        echo "Kernel:    $(uname -r)"
+        echo "Board:     $(cat /proc/device-tree/model 2> /dev/null | tr -d '\0')"
+        echo "Time:      $(date '+%F %T %z'), $(cut -d. -f1 /proc/uptime) s after boot"
+        echo
+        echo "$details"
+        if [ -n "$unit" ]; then
+            printf '\n== Last lines of %s\n' "$unit"
+            log -n 150 "${lines[@]}"
+        fi
+        printf '\n== Last lines of the system journal\n'
+        log -n 1000 | sed "$noise" | tail -n 150
+        printf '\n== Last kernel messages\n'
+        log -k -n 1000 | sed "$noise" | tail -n 50
+    } 2>&1 | sed -E 's/(psk|password|passphrase|passwd)([^ ]*[ =:]).*/\1\2[removed]/I' > "$state/seen/new" || exit 1
+    mv "$state/seen/new" "$state/crash-$(date +%Y%m%d-%H%M%S)-$name.txt"
+    touch "$seen"
+    waiting=("$state"/crash-*.txt)
+    if [ "${#waiting[@]}" -gt 10 ]; then
+        rm -f "${waiting[@]:0:${#waiting[@]}-10}"
+    fi
+}
+
+sleep 5
+if [ "$(systemctl is-system-running)" = stopping ]; then
+    exit 0
+fi
+exec 9> "$state/seen/lock"
+flock 9
+
+if [[ $2 == systemd-coredump@* ]]; then
+    while read -r core; do
+        scope=--unit
+        unit=$(jq -r "$owner" <<< "$core")
+        if [[ $unit == crash-* ]]; then
+            continue
+        fi
+        if jq -e .COREDUMP_USER_UNIT <<< "$core" > /dev/null; then
+            scope=--user-unit
+        fi
+        name=$(jq -r .COREDUMP_COMM <<< "$core")
+        result=$(jq -r .COREDUMP_SIGNAL_NAME <<< "$core")
+        count=$(log -o json --output-fields=COREDUMP_PID "$dumped" "COREDUMP_COMM=$name" | wc -l)
+        details=$(jq -r .MESSAGE <<< "$core" | sed '/^Module /d')
+        report
+    done < <(log --since=-30s -o json --all "$dumped")
+    exit 0
+fi
+
+if log --since=-20s -o json --all "$dumped" | jq -r "$owner" | grep -xF -- "$2" > /dev/null; then
+    exit 0
+fi
+scope=$1
+unit=$2
+name=$2
+ended=$(log -o cat -g "^\\Q$unit\\E: Failed with result")
+result=$(sed -n "\$s/.*Failed with result '\(.*\)'.*/\1/p" <<< "$ended")
+count=$(grep -c . <<< "$ended")
+details=$(log -o cat -g "^\\Q$unit\\E: " | tail -n 5)
+report

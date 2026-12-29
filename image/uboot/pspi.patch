@@ -1,0 +1,30 @@
+--- a/drivers/video/bcm2835.c
++++ b/drivers/video/bcm2835.c
+@@ -24,7 +24,7 @@
+ 		return -EIO;
+ 
+ 	debug("bcm2835: Setting up display for %d x %d\n", w, h);
+-	ret = bcm2835_set_video_params(&w, &h, 32, BCM2835_MBOX_PIXEL_ORDER_RGB,
++	ret = bcm2835_set_video_params(&w, &h, 32, BCM2835_MBOX_PIXEL_ORDER_BGR,
+ 				       BCM2835_MBOX_ALPHA_MODE_IGNORED,
+ 				       &fb_base, &fb_size, &pitch);
+ 	if (ret)
+--- a/drivers/video/video-uclass.c
++++ b/drivers/video/video-uclass.c
+@@ -17,6 +17,7 @@
+ #include <stdio_dev.h>
+ #include <video.h>
+ #include <video_console.h>
++#include <splash.h>
+ #include <asm/cache.h>
+ #include <asm/global_data.h>
+ #include <dm/lists.h>
+@@ -597,7 +598,7 @@
+ 	u8 *data = SPLASH_START(u_boot_logo);
+ 	int ret;
+ 
+-	ret = video_bmp_display(dev, map_to_sysmem(data), -4, 4, true);
++	ret = video_bmp_display(dev, map_to_sysmem(data), BMP_ALIGN_CENTER, BMP_ALIGN_CENTER, true);
+ 
+ 	return 0;
+ }

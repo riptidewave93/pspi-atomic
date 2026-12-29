@@ -1,0 +1,6 @@
+[Unit]
+Description=Turn the SSH server on or off: %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl %i --now sshd.service

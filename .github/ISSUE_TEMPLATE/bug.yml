@@ -1,0 +1,33 @@
+name: Bug report
+description: Something on the PSPi does not work
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Settings > About on the PSPi
+    validations:
+      required: true
+  - type: dropdown
+    id: board
+    attributes:
+      label: Board
+      options:
+        - CM4
+        - CM5
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Crash report
+      description: If something crashed, turn on USB storage mode and attach the newest file from the logs folder. Read it first. It can hold Wi-Fi network names, MAC and IP addresses, user names and the file names of games.

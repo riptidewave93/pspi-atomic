@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for system updates in the background
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=30min
+RandomizedDelaySec=10min
+Unit=pspi-update@auto.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,18 @@
+#!/bin/bash
+# Fake gamepad daemon for the launcher tests: reads the control FIFO and keeps the same files as the real one under $PSPI_ROOT.
+cd "$PSPI_ROOT"
+while read -r cmd value; do
+    echo "$cmd${value:+ $value}" >> log
+    if [ "$cmd" = bright ]; then
+        printf "\\x00\\x00\\xc8\\xc8\\x0$((value - 1))" > dev/shm/my_shm
+    fi
+    if [ "$cmd" = dim ]; then
+        echo "$value" > var/lib/pspi-gamepad/dim
+    fi
+    if [ "$cmd" = off ]; then
+        touch run/pspi-gamepad/off
+    fi
+    if [ "$cmd" = wake ]; then
+        unlink run/pspi-gamepad/off
+    fi
+done <> run/pspi-gamepad/control

@@ -1,0 +1,28 @@
+#!/bin/bash
+# Stands in for cp, mv, rm, mkdir and sync. At call number $CUT the power goes: a cp is left half written,
+# every file written since the last sync is emptied, and the script that called this is killed.
+name=$(basename "$0")
+n=$(($(cat "$WORK/count") + 1))
+echo "$n" > "$WORK/count"
+if [ "$n" = "${CUT:-0}" ]; then
+    if [ "$name" = cp ]; then
+        head -c 1000 "$1" > "$2"
+    fi
+    while read -r f; do
+        if [ -e "$f" ]; then
+            : > "$f"
+        fi
+    done < "$WORK/unsynced"
+    if [ "$name" = sync ] && [ "$1" = "$WORK/state/busy" ]; then
+        : > "$1"
+    fi
+    kill -9 $PPID
+    exit
+fi
+"/usr/bin/$name" "$@" || exit
+if [ "$name" = cp ]; then
+    echo "$2" >> "$WORK/unsynced"
+fi
+if [ "$name $1" = "sync -f" ]; then
+    : > "$WORK/unsynced"
+fi

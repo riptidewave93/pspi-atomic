@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+
+conf=/etc/sysconfig/regdomain
+
+if [ "$1" = auto ]; then
+    rm -f "$conf"
+    iw reg set 00
+    setregdomain || true
+fi
+
+if [ "$1" != auto ]; then
+    [[ $1 =~ ^[A-Z]{2}$ ]]
+    grep -q "^$1	" /usr/share/zoneinfo/iso3166.tab
+    echo "COUNTRY=$1" > "$conf.new"
+    sync "$conf.new"
+    mv -f "$conf.new" "$conf"
+    setregdomain
+fi

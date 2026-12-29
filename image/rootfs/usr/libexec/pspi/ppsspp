@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+
+memstick=/var/mnt/data/saves/ppsspp
+
+mountpoint -q /var/mnt/data
+mkdir -p "$memstick/PSP/SYSTEM"
+cp --update=none /usr/share/pspi/ppsspp/ppsspp.ini /usr/share/pspi/ppsspp/controls.ini "$memstick/PSP/SYSTEM/"
+exec PPSSPPSDL --fullscreen --pause-menu-exit --memstick="$memstick" "$@"

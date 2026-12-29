@@ -1,0 +1,8 @@
+[Unit]
+Description=Share the PSPi data partition over USB
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/pspi/usb-storage start
+ExecStopPost=/usr/libexec/pspi/usb-storage stop

@@ -1,0 +1,9 @@
+[Unit]
+Description=Restart and erase the settings
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl disable pspi-update.timer sshd.service
+ExecStart=/usr/bin/systemctl enable chronyd.service
+ExecStart=/usr/bin/touch /var/lib/pspi-reset
+ExecStart=/usr/bin/systemctl --no-wall reboot

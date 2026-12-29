@@ -1,0 +1,8 @@
+#!/bin/bash
+# Fake iw for the launcher tests: the country is $PSPI_ROOT/country, 00 when unset.
+if [ "$*" = "reg get" ]; then
+    printf 'global\ncountry %s: DFS-UNSET\n\t(2402 - 2472 @ 40), (N/A, 20), (N/A)\n\nphy#0\ncountry 99: DFS-UNSET\n' "$(cat "$PSPI_ROOT/country" 2> /dev/null || echo 00)"
+    exit 0
+fi
+echo "UNHANDLED iw $*" >> "$NMCLI_STATE/log"
+exit 2

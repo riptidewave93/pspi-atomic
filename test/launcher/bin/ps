@@ -1,0 +1,11 @@
+#!/bin/bash
+# Fake ps for the update script: a launcher as process 100, with a game as its child when GAME=1.
+if [ "$*" = "-C pspi-launcher -o pid=" ]; then
+    echo "    100"
+fi
+if [ "$1" = --ppid ]; then
+    echo "    101     100"
+fi
+if [ "$1" = --ppid ] && [ "$GAME" = 1 ]; then
+    echo "    102     102"
+fi

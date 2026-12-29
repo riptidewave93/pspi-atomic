@@ -1,0 +1,5 @@
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y install --setopt=install_weak_deps=False git-core gcc make pkgconf-pkg-config libusb1-devel \
+    && dnf clean all
+RUN git clone --depth 1 https://github.com/raspberrypi/usbboot /usbboot && make -C /usbboot
+WORKDIR /usbboot

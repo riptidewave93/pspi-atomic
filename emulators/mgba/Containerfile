@@ -1,0 +1,32 @@
+ARG FEDORA=45
+
+FROM --platform=$BUILDPLATFORM registry.fedoraproject.org/fedora:${FEDORA} AS build
+ARG FEDORA
+RUN dnf -y install --setopt=install_weak_deps=False clang lld llvm cmake ninja-build pkgconf patch && dnf clean all
+RUN dnf -y install --installroot=/sysroot --forcearch=aarch64 --releasever=${FEDORA} --use-host-config \
+        --setopt=install_weak_deps=False --setopt=tsflags=noscripts filesystem \
+    && dnf -y install --installroot=/sysroot --forcearch=aarch64 --releasever=${FEDORA} --use-host-config \
+        --setopt=install_weak_deps=False --setopt=tsflags=noscripts \
+        gcc-c++ sdl2-compat-devel 'pkgconfig(glesv2)' 'pkgconfig(egl)' libpng-devel zlib-ng-compat-devel \
+    && dnf --installroot=/sysroot clean all
+ARG MGBA_VERSION=0.10.5
+ARG MGBA_SHA256=91d6fbd32abcbdf030d58d3f562de25ebbc9d56040d513ff8e5c19bee9dacf14
+RUN curl -sSfLo /mgba.tar.gz "https://github.com/mgba-emu/mgba/archive/refs/tags/${MGBA_VERSION}.tar.gz" \
+    && echo "${MGBA_SHA256}  /mgba.tar.gz" | sha256sum -c \
+    && tar xzf /mgba.tar.gz -C / && mv "/mgba-${MGBA_VERSION}" /mgba && rm /mgba.tar.gz
+COPY gles-context.patch /
+RUN patch -d /mgba -p1 < /gles-context.patch
+RUN PKG_CONFIG_SYSROOT_DIR=/sysroot PKG_CONFIG_LIBDIR=/sysroot/usr/lib64/pkgconfig:/sysroot/usr/share/pkgconfig \
+    cmake -S /mgba -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+        -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_SYSROOT=/sysroot -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
+        -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_LINKER_TYPE=LLD \
+        -DCMAKE_C_COMPILER_TARGET=aarch64-redhat-linux -DCMAKE_CXX_COMPILER_TARGET=aarch64-redhat-linux \
+        -DBUILD_QT=OFF -DBUILD_SDL=ON -DBUILD_GL=OFF -DBUILD_GLES2=ON -DBUILD_GLES3=OFF -DBUILD_SHARED=OFF -DBUILD_STATIC=ON \
+        -DUSE_DISCORD_RPC=OFF -DUSE_FFMPEG=OFF -DUSE_LUA=OFF -DUSE_EDITLINE=OFF -DUSE_GDB_STUB=OFF -DUSE_DEBUGGERS=OFF -DENABLE_SCRIPTING=OFF \
+    && cmake --build /build \
+    && DESTDIR=/stage cmake --install /build --strip && install -D /stage/usr/bin/mgba /out/usr/bin/mgba
+RUN mkdir -p /out/usr/share/licenses/mgba && cd /mgba \
+    && find . -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' \) ! -name '*.c' ! -name '*.py' ! -name '*.cfg' -exec cp --parents -t /out/usr/share/licenses/mgba {} +
+
+FROM scratch
+COPY --from=build /out/ /

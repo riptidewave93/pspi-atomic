@@ -1,0 +1,52 @@
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+splash.image = Image("splash.png");
+splash.sprite = Sprite(splash.image);
+splash.x = Window.GetX() + Window.GetWidth() / 2 - splash.image.GetWidth() / 2;
+splash.y = Window.GetY() + Window.GetHeight() / 2 - splash.image.GetHeight() / 2;
+splash.sprite.SetPosition(splash.x, splash.y, 0);
+
+message.sprite = Sprite();
+
+fun display_message(text) {
+    message.image = Image.Text(text, 107 / 255, 112 / 255, 120 / 255, 1, "Inter 15px");
+    message.sprite.SetImage(message.image);
+    message.sprite.SetPosition(splash.x + 400 - message.image.GetWidth() / 2, splash.y + 430 - message.image.GetHeight() / 2, 1);
+    message.sprite.SetOpacity(1);
+}
+
+fun hide_message(text) {
+    message.sprite.SetOpacity(0);
+}
+
+Plymouth.SetDisplayMessageFunction(display_message);
+Plymouth.SetHideMessageFunction(hide_message);
+
+if (Plymouth.GetMode() == "shutdown") display_message("Shutting down…");
+if (Plymouth.GetMode() == "reboot") display_message("Restarting…");
+
+fun refresh() {
+    global.wave;
+    wave.light += 1 / 30;
+    if (wave.light > 1) wave.light = 1;
+    wave.sprite.SetImage(wave.image[wave.frame % 150]);
+    wave.sprite.SetOpacity(wave.light);
+    wave.frame++;
+}
+
+fun boot_progress(time, progress) {
+    global.wave;
+    wave.frame = Math.Int(time * 50);
+}
+
+if (Plymouth.GetMode() == "boot") {
+    wave.sheet = Image("wave.png");
+    for (i = 0; i < 150; i++) wave.image[i] = wave.sheet.Crop(i % 10 * 300, (i - i % 10) * 4, 300, 40);
+    wave.sprite = Sprite();
+    wave.sprite.SetPosition(splash.x + 250, splash.y + 352, 1);
+    wave.frame = 0;
+    wave.light = 0;
+    Plymouth.SetRefreshFunction(refresh);
+    Plymouth.SetBootProgressFunction(boot_progress);
+}

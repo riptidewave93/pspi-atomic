@@ -1,0 +1,13 @@
+[Unit]
+Description=Move crash reports to the PSPi data partition
+Requisite=var-mnt-data.mount
+After=var-mnt-data.mount
+StartLimitBurst=20
+
+[Service]
+Type=oneshot
+User=pspi
+ExecStart=/usr/libexec/pspi/crash-save
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle

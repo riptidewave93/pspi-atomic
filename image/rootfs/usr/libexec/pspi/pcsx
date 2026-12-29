@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+
+data=/var/mnt/data
+mountpoint -q "$data"
+mkdir -p "$data/saves/pcsx/memcards" "$data/saves/pcsx/sstates" "$data/bios" "$HOME/.pcsx"
+ln -sfn "$data/saves/pcsx/memcards" "$HOME/.pcsx/memcards"
+ln -sfn "$data/saves/pcsx/sstates" "$HOME/.pcsx/sstates"
+ln -sfn "$data/bios" "$HOME/.pcsx/bios"
+cp --update=none /usr/share/pspi/pcsx/pcsx.cfg "$HOME/.pcsx/"
+LD_LIBRARY_PATH=/usr/lib64/pspi exec pcsx -cdfile "$@"

@@ -1,0 +1,7 @@
+[Unit]
+Description=Hand the display from the boot splash to labwc
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/pspi/handoff

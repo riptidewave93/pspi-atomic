@@ -1,0 +1,16 @@
+/out/
+/launcher/target/
+/launcher/.cargo/
+/launcher/shots/
+/osd/target/
+/osd/.cargo/
+/.claude/settings.local.json
+*.img
+*.tar
+*.log
+*.rpm
+*.dtbo
+*.swp
+*~
+.vscode/
+.idea/

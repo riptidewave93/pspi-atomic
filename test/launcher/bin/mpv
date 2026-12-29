@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+# Fake mpv for the launcher tests: logs the commands from fd 0 in /tmp/mpv.log, keeps a playlist and answers like the real one.
+import json, socket
+log = open("/tmp/mpv.log", "w", buffering=1)
+s = socket.socket(fileno=0)
+files, at, paused = [], -1, False
+def tell(**k):
+    s.sendall((json.dumps(k, separators=(",", ":")) + "\n").encode())
+def state():
+    tell(event="property-change", id=1, name="playlist-pos", data=at)
+    tell(event="property-change", id=2, name="pause", data=paused)
+for line in s.makefile():
+    log.write(line)
+    c = json.loads(line)
+    name, *args = c["command"]
+    before = at
+    if name == "cycle":
+        paused = not paused
+    if name == "set_property" and args[0] == "pause":
+        paused = args[1]
+    if name == "stop":
+        files, at = [], -1
+    if name == "loadlist":
+        files += open(args[0]).read().splitlines()
+    if name == "playlist-clear":
+        files, at = files[at:at + 1], 0
+    if name == "playlist-move":
+        files.insert(args[1] - 1, files.pop(args[0]))
+        at = args[1] - 1
+    if name == "playlist-play-index":
+        at = args[0]
+        tell(event="file-loaded")
+        tell(event="playback-restart")
+    if name == "get_property":
+        tell(data={"time-pos": 61.25, "playlist-pos": at}[args[0]], request_id=c["request_id"], error="success")
+    else:
+        tell(data=None, request_id=c["request_id"], error="success")
+        state()
+    log.write(f"now {at} {files[at] if 0 <= at < len(files) else ''}\n")
+log.write("closed\n")

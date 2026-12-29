@@ -1,0 +1,98 @@
+#!/bin/bash
+# Fake systemctl for the launcher tests: acts on a fake configfs gadget under $PSPI_ROOT.
+# USB_HOST=no leaves the gadget unattached, USB_FAIL=1 makes start fail.
+# pspi-update.timer is disabled unless $PSPI_ROOT/timer says otherwise, AUTO_FAIL=1 makes the pspi-autoupdate@ units fail.
+# pspi-update@now.service runs the real update script against the fake bootc, SEARCH_FAIL=1 makes it fail to start.
+# pspi-country@ writes $PSPI_ROOT/country and the regdomain file, COUNTRY_FAIL=1 makes it fail.
+# pspi-reset.service only gets logged.
+# sshd.service is enabled unless $PSPI_ROOT/sshd says otherwise, SSH_FAIL=1 makes the pspi-sshd@ units fail.
+echo "systemctl $*" >> "$PSPI_ROOT/log"
+g=$PSPI_ROOT/sys/kernel/config/usb_gadget/pspi
+if [ "$*" = "is-enabled sshd.service" ]; then
+    state=$(cat "$PSPI_ROOT/sshd" 2> /dev/null || echo enabled)
+    echo "$state"
+    [ "$state" = enabled ]
+    exit
+fi
+if [ "$1" = start ] && [[ $2 == pspi-sshd@*.service ]]; then
+    sleep 0.3
+    if [ "$SSH_FAIL" = 1 ]; then
+        echo "Failed to start $2: Access denied" >&2
+        exit 4
+    fi
+    verb=${2#pspi-sshd@}
+    echo "${verb%.service}d" > "$PSPI_ROOT/sshd"
+    exit 0
+fi
+if [ "$*" = "is-enabled pspi-update.timer" ]; then
+    state=$(cat "$PSPI_ROOT/timer" 2> /dev/null || echo disabled)
+    echo "$state"
+    [ "$state" = enabled ]
+    exit
+fi
+if [ "$1" = start ] && [[ $2 == pspi-autoupdate@*.service ]]; then
+    sleep 0.3
+    if [ "$AUTO_FAIL" = 1 ]; then
+        echo "Failed to start $2: Access denied" >&2
+        exit 4
+    fi
+    verb=${2#pspi-autoupdate@}
+    echo "${verb%.service}d" > "$PSPI_ROOT/timer"
+    exit 0
+fi
+if [ "$*" = "start pspi-update@now.service" ]; then
+    if [ "$SEARCH_FAIL" = 1 ]; then
+        echo "Failed to start $2: Access denied" >&2
+        exit 4
+    fi
+    mkdir -p "$PSPI_ROOT/run/pspi-update" "$PSPI_ROOT/var/lib/pspi-update"
+    /usr/libexec/pspi/update now >> "$PSPI_ROOT/journal" 2>&1
+    exit
+fi
+if [ "$*" = "--no-wall reboot" ] || [ "$*" = "start pspi-reset.service" ]; then
+    exit 0
+fi
+if [ "$1" = start ] && [[ $2 == pspi-country@*.service ]]; then
+    sleep 0.3
+    if [ "$COUNTRY_FAIL" = 1 ]; then
+        echo "Failed to start $2: Access denied" >&2
+        exit 4
+    fi
+    code=${2#pspi-country@}
+    code=${code%.service}
+    mkdir -p "$PSPI_ROOT/etc/sysconfig"
+    rm -f "$PSPI_ROOT/etc/sysconfig/regdomain"
+    if [ "$code" = auto ]; then
+        code=US
+    else
+        echo "COUNTRY=$code" > "$PSPI_ROOT/etc/sysconfig/regdomain"
+    fi
+    echo "$code" > "$PSPI_ROOT/country"
+    exit 0
+fi
+if [ "$2" != pspi-usb-storage.service ]; then
+    echo "UNHANDLED systemctl $*" >> "$PSPI_ROOT/log"
+    exit 2
+fi
+if [ "$1" = start ] && [ "$USB_FAIL" = 1 ]; then
+    echo "Job for pspi-usb-storage.service failed" >&2
+    exit 1
+fi
+if [ "$1" = start ]; then
+    state=configured
+    if [ "$USB_HOST" = no ]; then
+        state="not attached"
+    fi
+    mkdir -p "$g/functions/mass_storage.0/lun.0" "$PSPI_ROOT/sys/class/udc/dummy_udc.0"
+    echo "$state" > "$PSPI_ROOT/sys/class/udc/dummy_udc.0/state"
+    echo /dev/mmcblk0p4 > "$g/functions/mass_storage.0/lun.0/file"
+    echo dummy_udc.0 > "$g/UDC"
+    exit 0
+fi
+if [ "$1" = stop ]; then
+    echo > "$g/UDC"
+    echo > "$g/functions/mass_storage.0/lun.0/file"
+    exit 0
+fi
+echo "UNHANDLED systemctl $*" >> "$PSPI_ROOT/log"
+exit 2
